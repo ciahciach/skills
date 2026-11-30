@@ -1345,7 +1345,7 @@ def preserved_parts(data, mashup_part, *, allow_cell_values=False):
     return checked
 
 
-def excel_copy_metadata_changes(base, result, folder):
+def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geometry=False):
     part = 'xl/workbook.xml'
     with ZipFile(BytesIO(base)) as before, ZipFile(BytesIO(result)) as after:
         old, new = before.read(part), after.read(part)
@@ -1354,12 +1354,21 @@ def excel_copy_metadata_changes(base, result, folder):
 
     workbook = S[1:-1] + ' workbook'
     mc = 'http://schemas.openxmlformats.org/markup-compatibility/2006 '
-    targets = {
+    targets: dict[tuple[str, ...], tuple[tuple[str, str], ...]] = {
         (workbook, mc + 'AlternateContent', mc + 'Choice',
-         'http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac absPath'): ('absPath.url', 'url'),
+         'http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac absPath'): (('absPath.url', 'url'),),
         (workbook, 'http://schemas.microsoft.com/office/spreadsheetml/2014/revision revisionPtr'):
-            ('revisionPtr.documentId', 'documentId'),
+            (('revisionPtr.documentId', 'documentId'),),
     }
+    views = (workbook, S[1:-1] + ' bookViews')
+    view = (*views, S[1:-1] + ' workbookView')
+    geometry = {}
+    if synthetic_pq_job_geometry:
+        geometry = {'workbookView.' + key: bounds for keys, bounds in (
+            (('xWindow', 'yWindow'), (-(2**31), 2**31 - 1)),
+            (('windowWidth', 'windowHeight'), (0, 2**32 - 1)),
+        ) for key in keys}
+        targets[view] = tuple((field, field.split('.')[1]) for field in geometry)
     attribute = rb'''[ \t\r\n]+([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')'''
     start_tag = re.compile(rb'<[^\s/>]+((?:' + attribute + rb')*)\s*/?>')
 
@@ -1369,25 +1378,50 @@ def excel_copy_metadata_changes(base, result, folder):
             return found
         parser = expat.ParserCreate(namespace_separator=' ')
         stack: list[str] = []
+        view_containers = view_children = 0
 
         def start(name, attrs):
+            nonlocal view_containers, view_children
             stack.append(name)
-            target = targets.get(tuple(stack))
-            if target is None:
+            path = tuple(stack)
+            if geometry:
+                view_containers += path == views
+                view_children += path[:-1] == views
+            fields = targets.get(path)
+            if fields is None:
                 return
-            field, key = target
             offset = parser.CurrentByteIndex
             tag = start_tag.match(raw, offset)
             if tag is None:
                 return
+            keys = {key.encode('ascii'): (field, key) for field, key in fields}
             for match in re.finditer(attribute, tag[1]):
-                if match[1] == key.encode('ascii'):
+                if match[1] in keys:
+                    field, key = keys[match[1]]
                     left, right = match.span(2 if match[2] is not None else 3)
                     found.setdefault(field, []).append((attrs[key], tag.start(1) + left, tag.start(1) + right))
 
         parser.StartElementHandler = start
         parser.EndElementHandler = lambda _: stack.pop()
         parser.Parse(raw, True)
+        if geometry:
+            def valid_number(field, bounds):
+                entries = found.get(field, [])
+                if len(entries) != 1:
+                    return False
+                _, start, end = entries[0]
+                value = raw[start:end]
+                if not re.fullmatch(rb'[+-]?[0-9]+', value):
+                    return False
+                try:
+                    return bounds[0] <= int(value) <= bounds[1]
+                except ValueError:
+                    return False
+
+            if view_containers != 1 or view_children != 1 or not all(
+                    valid_number(field, bounds) for field, bounds in geometry.items()):
+                for field in geometry:
+                    found.pop(field, None)
         return found
 
     try:
@@ -1396,7 +1430,7 @@ def excel_copy_metadata_changes(base, result, folder):
         return None
     changes = []
     edits: tuple[list[tuple[int, int]], list[tuple[int, int]]] = ([], [])
-    for field, _ in targets.values():
+    for field, _ in (entry for fields in targets.values() for entry in fields):
         if len(left.get(field, [])) != 1 or len(right.get(field, [])) != 1:
             continue
         (a, a_start, a_end), = left[field]
@@ -1409,7 +1443,7 @@ def excel_copy_metadata_changes(base, result, folder):
             if (not re.fullmatch(local, a) or not re.fullmatch(local, b)
                     or '..' in PureWindowsPath(a).parts or b != str(folder).rstrip('\\') + '\\'):
                 continue
-        else:
+        elif field == 'revisionPtr.documentId':
             guid = r'\{[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}'
             # Fresh local SaveAs can emit 8_{GUID}; reopening and saving switches to 13_ncr:1_{GUID}.
             if not re.fullmatch(r'(?:8|13_ncr:1)_' + guid, a) or not re.fullmatch(r'13_ncr:1_' + guid, b):
@@ -1423,7 +1457,7 @@ def excel_copy_metadata_changes(base, result, folder):
             raw = raw[:start] + raw[end:]
         return raw
 
-    # Compare original XML bytes except for the two validated attribute values.
+    # Compare original XML bytes except for the validated attribute values.
     return changes if masked(old, edits[0]) == masked(new, edits[1]) else None
 
 
@@ -1935,7 +1969,7 @@ def vba_workflow(root, store, args):
     print('Verified saved workbook parts and attested VBA readback. No synchronization was performed.')
 
 
-def verify_query_copy(data, snapshot, result, expected, folder):
+def verify_query_copy(data, snapshot, result, expected, folder, *, synthetic_pq_job_geometry=False):
     observed = checked_query_snapshot(result)
     if observed.queries != expected:
         raise Blocked('Saved M differs from the approved edit or an adjacent query changed.')
@@ -1948,7 +1982,10 @@ def verify_query_copy(data, snapshot, result, expected, folder):
         workbook_changed = before.pop('xl/workbook.xml') != after.pop('xl/workbook.xml')
     if observed.part != snapshot.part or observed.metadata != snapshot.metadata or before != after:
         raise Blocked('Could not verify preservation of adjacent workbook parts.')
-    save_metadata = excel_copy_metadata_changes(data, result, folder) if workbook_changed else []
+    save_metadata = []
+    if workbook_changed:
+        save_metadata = excel_copy_metadata_changes(data, result, folder,
+                                                    synthetic_pq_job_geometry=synthetic_pq_job_geometry)
     if save_metadata is None:
         raise Blocked('Could not verify preservation of adjacent workbook parts.')
     return save_metadata
