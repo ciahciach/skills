@@ -116,43 +116,75 @@ class IntegrationJobTest(unittest.TestCase):
             'connections': [{'id': '1', 'query': workflow.LOADED}, {'id': '2', 'query': workflow.NEIGHBOR}],
             'worksheetLoads': [{'sheet': 'Odbior', 'range': 'B5:B6', 'table': 'PilotTable', 'connectionId': '1'},
                                {'sheet': 'Odbior', 'range': 'E5:E6', 'table': 'PilotNeighborTable', 'connectionId': '2'}],
-        })
+        }, load_parts={('Odbior', 'PilotTable'): ('xl/worksheets/sheet1.xml', 'xl/tables/table1.xml'),
+                       ('Odbior', 'PilotNeighborTable'): ('xl/worksheets/sheet1.xml', 'xl/tables/table2.xml')})
         pilot = SimpleNamespace(checked_query_snapshot=lambda base: snapshot, MAX_XML=32768,
-                                workbook_artifacts=lambda base, ext: ([], {'definedNames': 0, 'sheets': [
+                                workbook_artifacts=lambda base, ext: ([], {'sheets': [
                                     {'sheet': 'Odbior', 'excludedFormulaRecords': 0, 'tables': 2,
                                      'calculatedColumnTemplates': 0}]}, None),
                                 M_SOURCE='editable-power-query-m', unique_json_object=dict)
         desktop = workflow.PilotDesktop(pilot, Path('.'), PLAN, 'fixture-only')
         proposal = json.dumps({'kind': pilot.M_SOURCE, 'queries': workflow.EXPECTED}).encode()
-        for defect in ('extra-part', 'wrong-part', 'wrong-name', 'wrong-cache', 'duplicate-cache', 'malformed-identity', None):
-            with self.subTest(defect=defect):
+        first_name = '<definedName name="ExternalData_1" localSheetId="0" hidden="1">Odbior!$B$5:$B$6</definedName>'
+        second_name = '<definedName name="ExternalData_2" localSheetId="0" hidden="1">Odbior!$E$5:$E$6</definedName>'
+        cases = {
+            'extra-part': ((), ValueError), 'wrong-part': ((), ValueError), 'wrong-name': ((), ValueError),
+            'wrong-cache': ((), ValueError), 'duplicate-cache': ((), ValueError),
+            'malformed-identity': ((), UnresolvedDesktop), 'no-defined-names': ((), None),
+            'qualified-defined-names': ((first_name, second_name), None),
+            'swapped-query-table-names': ((first_name, second_name), ValueError),
+            'foreign-element-with-pair': ((first_name, second_name, '<foreign/>'), ValueError),
+            'foreign-namespace-only': (('<definedName xmlns="urn:foreign">test</definedName>',), ValueError),
+            'arbitrary-defined-name': ((first_name.replace('ExternalData_1', 'Other'), second_name), ValueError),
+            'global-defined-name': ((first_name.replace(' localSheetId="0"', ''), second_name), ValueError),
+            'wrong-local-sheet': ((first_name.replace('localSheetId="0"', 'localSheetId="1"'), second_name), ValueError),
+            'visible-defined-name': ((first_name.replace('hidden="1"', 'hidden="0"'), second_name), ValueError),
+            'wrong-defined-name-range': ((first_name.replace('$B$6', '$B$7'), second_name), ValueError),
+            'extra-defined-name': ((first_name, second_name, first_name.replace('ExternalData_1', 'ExternalData_3')),
+                                   ValueError),
+            'duplicate-defined-name': ((first_name, second_name, first_name), ValueError),
+            'missing-defined-name': ((first_name,), ValueError),
+        }
+        for case, (names, error) in cases.items():
+            with self.subTest(case=case):
                 package = BytesIO()
                 with ZipFile(package, 'w') as book:
-                    target = 'different.xml' if defect == 'wrong-part' else 'connections.xml'
+                    book.writestr('xl/workbook.xml', '<workbook '
+                                  'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                                  f'<definedNames>{"".join(names)}</definedNames></workbook>')
+                    for table, query_part in ((1, 2), (2, 1)):
+                        query_name = query_part if case == 'swapped-query-table-names' else table
+                        book.writestr(f'xl/tables/_rels/table{table}.xml.rels', '<Relationships '
+                                      'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                      '<Relationship Id="rId1" '
+                                      'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable" '
+                                      f'Target="../queryTables/queryTable{query_part}.xml"/></Relationships>')
+                        book.writestr(f'xl/queryTables/queryTable{query_part}.xml', '<queryTable '
+                                      'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                                      f'name="ExternalData_{query_name}" connectionId="{table}"/>')
+                    target = 'different.xml' if case == 'wrong-part' else 'connections.xml'
                     book.writestr('xl/_rels/workbook.xml.rels', f'<Relationships><Relationship '
                                   f'Type="namespace/connections" Target="{target}"/></Relationships>')
-                    first = 'other' if defect == 'wrong-name' else 'Connection'
+                    first = 'other' if case == 'wrong-name' else 'Connection'
                     book.writestr('xl/connections.xml', '<connections '
                                   'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                                   f'<connection id="1" name="{first}"/>'
                                   '<connection id="2" name="Connection1"/></connections>')
-                    if defect == 'extra-part':
+                    if case == 'extra-part':
                         book.writestr('xl/pivotCache/pivotCacheDefinition1.xml', '<cache/>')
-                    value = '10' if defect == 'wrong-cache' else '9'
-                    duplicate = '<c r="B6"><v>2</v></c>' if defect == 'duplicate-cache' else ''
+                    value = '10' if case == 'wrong-cache' else '9'
+                    duplicate = '<c r="B6"><v>2</v></c>' if case == 'duplicate-cache' else ''
                     book.writestr('xl/worksheets/sheet1.xml', '<worksheet '
                                   'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                                   f'<sheetData><row>{duplicate}<c r="B6"><v>1</v></c>'
                                   f'<c r="E6"><v>{value}</v></c></row></sheetData></worksheet>')
-                result = {} if defect == 'malformed-identity' else {'runtime': workflow.RUNTIME}
+                result = {} if case == 'malformed-identity' else {'runtime': workflow.RUNTIME}
                 with patch.object(workflow, 'command', return_value=json.dumps(result).encode()) as runner:
-                    if defect in ('extra-part', 'wrong-part', 'wrong-name', 'wrong-cache', 'duplicate-cache'):
-                        with self.assertRaises(ValueError):
+                    if error is not None:
+                        with self.assertRaises(error):
                             desktop.preflight(package.getvalue(), proposal)
-                        runner.assert_not_called()
-                    elif defect == 'malformed-identity':
-                        with self.assertRaises(UnresolvedDesktop):
-                            desktop.preflight(package.getvalue(), proposal)
+                        if error is ValueError:
+                            runner.assert_not_called()
                     else:
                         self.assertEqual(desktop.preflight(package.getvalue(), proposal)[0], workflow.EXPECTED)
                         runner.assert_called_once()

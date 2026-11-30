@@ -10,6 +10,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 from string import Template
 import subprocess
@@ -353,6 +354,38 @@ class PilotDesktop:
                 raise ValueError('The qualified profile requires the canonical workbook connections part.')
             root = xml('xl/connections.xml')
             sheet_ns = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
+            containers = xml('xl/workbook.xml').findall(f'{sheet_ns}definedNames')
+            names = [node for container in containers for node in container]
+            if (len(containers) > 1 or any(container.attrib or (container.text or '').strip()
+                                          for container in containers)
+                    or any(node.tag != f'{sheet_ns}definedName' or len(node) or (node.tail or '').strip()
+                           for node in names)):
+                raise ValueError('Unsupported defined names in the synthetic workbook.')
+            if names:
+                expected_names = [('ExternalData_1', 'Odbior!$B$5:$B$6'), ('ExternalData_2', 'Odbior!$E$5:$E$6')]
+                if [(node.attrib, node.text) for node in sorted(names, key=lambda node: node.get('name', ''))] != [
+                        ({'name': name, 'localSheetId': '0', 'hidden': '1'}, target)
+                        for name, target in expected_names]:
+                    raise ValueError('Only the qualified #52 worksheet load names are supported.')
+
+                # MS-OI29500 2.1.826: the related queryTable name, with spaces replaced by underscores,
+                # identifies the defined name for the same range as its table.
+                query_type = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/queryTable'
+                relation_tag = '{http://schemas.openxmlformats.org/package/2006/relationships}Relationship'
+                for (table, _, _), (name, _) in zip(LOADS, expected_names, strict=True):
+                    parts = snapshot.load_parts.get(('Odbior', table))
+                    if parts is None:
+                        raise ValueError('Missing qualified worksheet load for a defined name.')
+                    _, table_part = parts
+                    folder, filename = posixpath.split(table_part)
+                    links = xml(posixpath.join(folder, '_rels', filename + '.rels'))
+                    link, = (row for row in links.findall(relation_tag) if row.get('Type') == query_type)
+                    # The checked snapshot already validated this relationship and its internal target.
+                    target = link.attrib['Target']
+                    query_part = posixpath.normpath(target[1:] if target.startswith('/')
+                                                    else posixpath.join(folder, target))
+                    if xml(query_part).get('name', '').replace(' ', '_') != name:
+                        raise ValueError('A defined name does not match its qualified query table.')
             sheet = xml('xl/worksheets/sheet1.xml')
             cached = []
             for cell in sheet.findall(f'{sheet_ns}sheetData/{sheet_ns}row/{sheet_ns}c'):
@@ -363,7 +396,7 @@ class PilotDesktop:
         connection_names = {connections[row.attrib['id']]: row.get('name') for row in root.findall(
             '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}connection')}
         sheets = inventory['sheets']
-        if (cells or inventory['definedNames'] or len(sheets) != 1 or sheets[0]['sheet'] != 'Odbior'
+        if (cells or len(sheets) != 1 or sheets[0]['sheet'] != 'Odbior'
                 or sheets[0].get('excludedFormulaRecords') != 0 or sheets[0].get('tables') != 2
                 or sheets[0].get('calculatedColumnTemplates') != 0
                 or sorted(cached, key=lambda cell: cell[0] or '') != [('B6', 'n', ['1']), ('E6', 'n', ['9'])]
