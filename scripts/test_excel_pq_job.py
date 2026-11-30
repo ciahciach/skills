@@ -96,10 +96,10 @@ class IntegrationJobTest(unittest.TestCase):
 
             with patch.object(workflow, 'command', side_effect=transport):
                 self.assertIsNone(intake(state, repo, 'owner/repo', 13, {'maintainer'}))
-                receipt.update(number=12, mergeCommit={'oid': dedicated},
-                               mergedBy={'login': 'maintainer', 'is_bot': True})
+                merger: dict[str, str | bool] = {'login': 'maintainer', 'is_bot': True}
+                receipt.update(number=12, mergeCommit={'oid': dedicated}, mergedBy=merger)
                 self.assertIsNone(intake(state, repo, 'owner/repo', 12, {'maintainer'}))
-                receipt['mergedBy']['is_bot'] = False
+                merger['is_bot'] = False
                 self.assertIsNone(intake(state, repo, 'owner/repo', 12, {'different-user'}))
                 mixed_pr = True
                 self.assertIsNone(intake(state, repo, 'owner/repo', 12, {'maintainer'}))
