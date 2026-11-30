@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.sax.saxutils import escape
 from zipfile import ZipFile, ZipInfo
 
@@ -982,6 +983,68 @@ class OnboardingTest(unittest.TestCase):
         self.assertEqual(manifest['operatorAttestations']['reopen'], 'simulated-reopen')
         self.assertEqual(self.book.read_bytes(), base)
         self.assertEqual((self.store / 'sync.json').read_bytes(), sync)
+
+    def test_only_synthetic_job_verifier_accepts_existing_window_geometry_changes(self):
+        import excel_pq_job as job_workflow
+
+        pilot = job_workflow.onboarding()
+        job = job_workflow.PilotDesktop(pilot, self.repo, job_workflow.IntegrationPlan(
+            1, '1' * 40, '2' * 64, '3' * 64, '3' * 64), 'synthetic-test-only')
+        candidate = self.repo / 'candidate.xlsx'
+        old = '<workbookView xWindow="-1" yWindow="10" windowWidth="20" windowHeight="30" activeTab="0"/>'
+        new = ('<workbookView xWindow="-2147483648" yWindow="2147483647" '
+               'windowWidth="4294967295" windowHeight="0" activeTab="0"/>')
+
+        def metadata(view, digit, folder):
+            guid = f'{digit * 8}-{digit * 4}-{digit * 4}-{digit * 4}-{digit * 12}'
+            path = ''
+            if sys.platform == 'win32':
+                path = ('<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">'
+                        '<mc:Choice Requires="x15"><x15ac:absPath '
+                        'xmlns:x15ac="http://schemas.microsoft.com/office/spreadsheetml/2010/11/ac" '
+                        f'url="{escape(str(folder))}\\"/></mc:Choice></mc:AlternateContent>')
+            return (f'{path}<xr:revisionPtr xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" '
+                    f'revIDLastSave="0" documentId="13_ncr:1_{{{guid}}}"/><bookViews>{view}</bookViews>')
+
+        self.save_query_fixture(self.book, 1, copy_metadata=metadata(old, '1', self.repo / 'old'))
+        base = self.book.read_bytes()
+        snapshot = pilot.checked_query_snapshot(base)
+        expected = {**snapshot.queries, 'Loaded Query': '#table(type table [N = number], {{2}})'}
+        cases = {
+            'approved': (new, {}, True),
+            'extra-view': (new + old, {}, False),
+            'active-tab': (new.replace('activeTab="0"', 'activeTab="1"'), {}, False),
+            'foreign-namespace': (new.replace('<workbookView ', '<workbookView xmlns="urn:foreign" '), {}, False),
+            'missing-attribute': (new.replace(' windowHeight="0"', ''), {}, False),
+            'added-attribute': (new.replace('/>', ' visibility="visible"/>'), {}, False),
+            'signed-overflow': (new.replace('-2147483648', '-2147483649'), {}, False),
+            'unsigned-overflow': (new.replace('4294967295', '4294967296'), {}, False),
+            'unsigned-negative': (new.replace('windowHeight="0"', 'windowHeight="-1"'), {}, False),
+            'not-an-integer': (new.replace('windowHeight="0"', 'windowHeight="0.5"'), {}, False),
+            'different-xml-bytes': (new.replace(' yWindow=', '  yWindow='), {}, False),
+            'different-worksheet': (new, {'cell_formula': '2+3'}, False),
+        }
+        for case, (view, overrides, allowed) in cases.items():
+            with self.subTest(case=case), patch.object(job_workflow, 'EXPECTED', expected):
+                self.save_query_fixture(candidate, 2, copy_metadata=metadata(view, '2', candidate.parent), **overrides)
+                if allowed:
+                    with self.assertRaisesRegex(pilot.Blocked, 'preservation of adjacent workbook parts'):
+                        pilot.verify_query_copy(base, snapshot, candidate.read_bytes(), expected, candidate.parent)
+                    fields = ['revisionPtr.documentId', 'workbookView.xWindow', 'workbookView.yWindow',
+                              'workbookView.windowWidth', 'workbookView.windowHeight']
+                    if sys.platform == 'win32':
+                        fields.insert(0, 'absPath.url')
+                    self.assertEqual(job.verify_package(base, b'', candidate), fields)
+                else:
+                    with self.assertRaisesRegex(pilot.Blocked, 'preservation of adjacent workbook parts'):
+                        job.verify_package(base, b'', candidate)
+
+        with self.subTest(case='geometry-with-two-existing-views'):
+            self.save_query_fixture(self.book, 1, copy_metadata=metadata(old + old, '1', candidate.parent))
+            self.save_query_fixture(candidate, 2, copy_metadata=metadata(new + old, '1', candidate.parent))
+            with patch.object(job_workflow, 'EXPECTED', expected), self.assertRaisesRegex(
+                    pilot.Blocked, 'preservation of adjacent workbook parts'):
+                job.verify_package(self.book.read_bytes(), b'', candidate)
 
     def test_power_query_plan_blocks_inventory_new_queries_and_two_sided_drift(self):
         self.save_query_fixture(self.book, 1)

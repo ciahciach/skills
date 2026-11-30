@@ -39,3 +39,5 @@
 Scope: $claim_limit Opening controls are procedure attestations, not monitoring of all Excel activity. Preserved worksheet caches and package markers corroborate them for this synthetic profile. No network isolation is claimed.
 
 Verification does not advance the synchronization point, accept an output as a base, or grant structural write access. This report identifies the private copy by version and SHA-256, not by its local path. Do not add binaries, cell data, M text, secrets, or private paths to published evidence.
+
+Passive package evidence lists changed Excel save metadata fields, not their values. The [window geometry exception](pq-integration-job.md#run-the-job) applies only to copy verification for the synthetic #52 job.

@@ -119,7 +119,7 @@ class Desktop(Protocol):
     def preflight(self, base: bytes, proposal: bytes) -> tuple[dict[str, str], tuple[str, ...]]: ...
     def save(self, copy: Path, input_sha256: str) -> Observation: ...
     def reopen(self, copy: Path, saved_sha256: str) -> Observation: ...
-    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> None: ...
+    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> list[str]: ...
 
 
 class UnresolvedDesktop(Exception):
@@ -206,7 +206,7 @@ def start(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
     if not saved.session or saved.sha256 == plan.input_sha256 or digest(workbook_bytes(copy)) != saved.sha256:
         raise ValueError('The save did not produce the reported changed copy.')
     # Passive checks must pass before opening the saved file, including refresh-on-open settings.
-    desktop.verify_package(base, inputs.proposal, copy)
+    save_metadata = desktop.verify_package(base, inputs.proposal, copy)
     reopened = desktop.reopen(copy, saved.sha256)
     if (not reopened.session or reopened.session == saved.session
             or (reopened.refresh, reopened.macros, reopened.links, reopened.read_only) != (False, False, False, True)
@@ -218,6 +218,9 @@ def start(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
     check_sync()
     merge = MergeReceipt(**record['merge'])
     native = desktop.evidence_class == 'native-desktop'
+    package_evidence = 'passive M, load wiring and adjacent parts comparison' if native else 'simulated'
+    if save_metadata:
+        package_evidence += '; changed Excel save metadata fields: ' + ', '.join(save_metadata)
     report = {**asdict(plan), 'repository': merge.repository, 'pr': merge.pr, 'merge_sha': merge.merge_sha,
               'job': job, 'attempt': attempt, 'mode': 'synthetic', 'environment': desktop.environment,
               'evidence_class': desktop.evidence_class,
@@ -226,7 +229,7 @@ def start(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
               'acceptance': 'not-accepted',
               'eligibility': 'passed before write' if native else 'simulated',
               'save_evidence': 'copy save attestation and output SHA-256' if native else 'simulated',
-              'package_evidence': 'passive M, load wiring and adjacent parts comparison' if native else 'simulated',
+              'package_evidence': package_evidence,
               'reopen_evidence': 'independent read-only desktop attestation and byte comparison' if native else 'simulated',
               'sync_sha256': inputs.sync_sha256 or 'not applicable to this fixture',
               'load_destinations': '; '.join(reopened.wiring),
@@ -445,9 +448,12 @@ class PilotDesktop:
     def reopen(self, copy: Path, saved_sha256: str) -> Observation:
         return self.native('reopen', copy, saved_sha256)
 
-    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> None:
-        self.pilot.verify_query_copy(base, self.pilot.checked_query_snapshot(base), workbook_bytes(copy),
-                                     EXPECTED, copy.parent)
+    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> list[str]:
+        changes: list[str] = self.pilot.verify_query_copy(
+            base, self.pilot.checked_query_snapshot(base), workbook_bytes(copy), EXPECTED, copy.parent,
+            synthetic_pq_job_geometry=True,
+        )
+        return changes
 
 
 def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_store: Path,

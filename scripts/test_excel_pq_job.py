@@ -23,6 +23,7 @@ class FixtureDesktop:
 
     def __init__(self):
         self.saves = 0
+        self.reopens = 0
         self.wiring = ('Sheet1!B5:B6', 'Connection')
         self.formulas = {'Loaded': 'new', 'Neighbor': 'unchanged'}
 
@@ -35,12 +36,14 @@ class FixtureDesktop:
         return Observation('save-session', digest(b'saved'), False, False, False)
 
     def reopen(self, copy, saved_sha256):
+        self.reopens += 1
         return Observation('read-session', digest(copy.read_bytes()), False, False, False,
                            True, self.formulas, self.wiring)
 
     def verify_package(self, base, proposal, copy):
         if copy.read_bytes() != b'saved':
             raise ValueError('Invalid fixture copy')
+        return ['workbookView.xWindow']
 
 
 class IntegrationJobTest(unittest.TestCase):
@@ -251,6 +254,7 @@ class IntegrationJobTest(unittest.TestCase):
             self.assertIn(f'`{digest(b"saved")}`', rendered)
             self.assertIn('not-accepted', rendered)
             self.assertIn('portable-simulation', rendered)
+            self.assertIn('changed Excel save metadata fields: workbookView.xWindow', rendered)
             self.assertNotIn('read-only desktop attestation', rendered)
             self.assertNotIn(str(state), rendered)
             with self.assertRaisesRegex(ValueError, 'already started'):
@@ -258,7 +262,7 @@ class IntegrationJobTest(unittest.TestCase):
             self.assertEqual(desktop.saves, 1)
 
     def test_unqualified_or_bad_readback_never_yields_publishable_evidence(self):
-        for problem in ('unqualified', 'same-session', 'wrong-m', 'wrong-wiring', 'base-changed'):
+        for problem in ('unqualified', 'bad-package', 'same-session', 'wrong-m', 'wrong-wiring', 'base-changed'):
             with self.subTest(problem=problem), TemporaryDirectory() as directory:
                 state = Path(directory)
                 base = state / 'input.xlsx'
@@ -270,7 +274,13 @@ class IntegrationJobTest(unittest.TestCase):
                 class BadDesktop(FixtureDesktop):
                     qualification = '' if problem == 'unqualified' else 'fixture-only'
 
+                    def verify_package(self, base, proposal, copy):
+                        if problem == 'bad-package':
+                            raise ValueError('Passive preservation failed')
+                        return super().verify_package(base, proposal, copy)
+
                     def reopen(self, copy, saved_sha256):
+                        self.reopens += 1
                         if problem == 'base-changed':
                             base.write_bytes(b'changed elsewhere')
                         return Observation('save-session' if problem == 'same-session' else 'other-session',
@@ -286,6 +296,7 @@ class IntegrationJobTest(unittest.TestCase):
                 with self.assertRaises(FileNotFoundError):
                     publish(state, job, self.fail)
                 self.assertEqual(desktop.saves, 0 if problem == 'unqualified' else 1)
+                self.assertEqual(desktop.reopens, 0 if problem in ('unqualified', 'bad-package') else 1)
 
     def test_clean_preflight_block_can_wait_but_uncertain_probe_blocks_future_starts(self):
         for outcome in ('mismatch', 'unresolved', 'interrupted'):

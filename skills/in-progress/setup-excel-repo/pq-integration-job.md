@@ -37,6 +37,8 @@ python -B -X utf8 scripts/excel_pq_job.py --state <private-state> start --job <j
 ```
 
 5. Independently hash the base and verified output. Confirm the unchanged base, one save on a separate copy, independent read-only reopen plus passive package comparison, and both unchanged load destinations. Record the configured opening controls and whether the original cached values remained; do not claim runtime monitoring or network isolation. Duplicate start must block even if the Issue still says ready. The private output location is written to stderr, not to the report. Do not publish terminal output, private state, or a workbook. Do not accept the copy as a new base.
+
+   Before reopening, the passive copy verifier for this synthetic #52 job alone permits value changes to four existing attributes on a single `workbook/bookViews/workbookView` in the SpreadsheetML namespace: `xWindow` and `yWindow` (signed 32-bit), and `windowWidth` and `windowHeight` (unsigned 32-bit). The existing validated `absPath` and `revisionPtr` exceptions still apply; other workbook XML bytes must match. Default `pq-verify`, no-op verification and other profiles do not use the geometry exception. Report only the names of changed save metadata fields, not their values.
 6. Simulate an unavailable publication destination. Re-run only the command below. Compare the redacted report and output SHA-256 to the original without reopening the workbook; no second save should occur. If separately authorized, post the report or its durable link to the execution Issue. After an uncertain posting response, check the destination before posting again. The Issue is never the execution store.
 
 ```powershell
