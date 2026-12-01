@@ -22,6 +22,8 @@ jobs:
           node-version: 22
 
       - name: Install dependencies
+        env:
+          HUSKY: '0'
         run: npm ci
 
       - name: Check skills and packaging
