@@ -14,7 +14,7 @@ You invoke this by typing `/setup-matt-pocock-skills`; the [agent](https://www.a
 - Rerun it explicitly to review updates to the shared glossary. The skill reads the existing glossary and proposes only targeted changes.
 
 - Opt in to Excel versioning to include the scaffold and the Excel section of `CODING_STANDARDS.md` in the same proposal, even before the first workbook. Opt-in selects the scope; applying the exact diff still requires approval. No workbook is created or registered.
-- Use the standalone `/setup-excel-repo` beta from the source checkout or a link to it if you want only Excel setup and the missing engineering minimum. Both keep existing repo conventions and use the same glossary and Excel standard.
+- Use the [standalone `/setup-excel-repo` beta](https://github.com/ciahciach/skills/tree/main/skills/in-progress#standalone-excel-setup) if you want only Excel setup and the missing engineering minimum. It installs on its own. Both keep existing repo conventions and use the same glossary and Excel standard.
 
 ## Prerequisites
 

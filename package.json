@@ -14,7 +14,8 @@
     "version": "changeset version && node scripts/sync-plugin-version.mjs",
     "check-plugin-version": "node scripts/sync-plugin-version.mjs --check",
     "check-frontmatter": "node scripts/check-frontmatter.mjs",
-    "check-skills": "node scripts/check-frontmatter.mjs --package && npm run check-plugin-version"
+    "sync-excel-setup-references": "node scripts/sync-excel-setup-references.mjs --write",
+    "check-skills": "node scripts/check-frontmatter.mjs --package && npm run check-plugin-version && node skills/in-progress/setup-excel-repo/check-references.mjs && node scripts/sync-excel-setup-references.mjs --check"
   },
   "devDependencies": {
     "@changesets/changelog-github": "^0.7.0",
