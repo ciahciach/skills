@@ -37,6 +37,7 @@ MANIFEST = 'excel/integration-jobs/{pr}.json'
 PROPOSAL = 'excel/power-query.json'
 MAX_PACKAGE = 64 * 1024 * 1024
 QUALIFICATION = 'https://github.com/ciahciach/skills/pull/58'
+NATIVE_RETRY_QUALIFICATION: str | None = 'https://github.com/ciahciach/skills/issues/125#issuecomment-7353270108'
 RUNTIME = {'excel': '16.0 build 20527.0', 'pywin32': '312'}
 LOADS = (('PilotTable', 'Odbior!B5:B6', 'Connection'), ('PilotNeighborTable', 'Odbior!E5:E6', 'Connection1'))
 WIRING = tuple(value for load in LOADS for value in load)
@@ -490,7 +491,7 @@ class Attempt:
 
 
 def run_attempt(state: Path, job: str, inputs: VerifiedInput, copy: Path, desktop: Desktop,
-                run: JobRun, attempt_path: Path) -> dict[str, Any]:
+                run: JobRun, attempt_path: Path, *, procedure_qualification: str | None = None) -> dict[str, Any]:
     plan, base = run.plan, run.base
     if desktop.evidence_class == 'native-desktop':
         require_native_input(plan.input_version, plan.input_sha256)
@@ -536,7 +537,7 @@ def run_attempt(state: Path, job: str, inputs: VerifiedInput, copy: Path, deskto
     # Passive checks must pass before opening the saved file, including refresh-on-open settings.
     save_metadata = desktop.verify_package(base, result, copy.parent)
     return verify_and_record(state, job, inputs, run, attempt, desktop, saved.sha256, saved.session, save_metadata,
-                             save_exit=saved.process_exit)
+                             save_exit=saved.process_exit, procedure_qualification=procedure_qualification)
 
 
 def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_for: Callable[[Path], Desktop],
@@ -561,14 +562,14 @@ def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_fo
         attempt = Attempt(**row)
         copy = Path(attempt.copy)
         desktop = desktop_for(copy)
-        if desktop.evidence_class == 'native-desktop':
+        native = desktop.evidence_class == 'native-desktop'
+        if native:
             require_native_input(inputs.version)
-            if new_attempt is not None:
-                raise ValueError('Native retry after an invalid save is not qualified.')
+        retry_qualification = require_native_retry() if native and (attempts > 1 or new_attempt is not None) else None
         if inputs.workbook.resolve() == copy:
             raise ValueError('Recovery requires the pinned base, not the interrupted copy.')
         run = checked_job(state, job, issue, inputs, single_writer)
-        if desktop.evidence_class == 'native-desktop':
+        if native:
             require_native_input(run.plan.input_version, run.plan.input_sha256)
         if attempt.sync_sha256 != inputs.sync_sha256:
             raise ValueError('The approved synchronization point differs from the started attempt.')
@@ -595,7 +596,8 @@ def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_fo
                 pass
             else:
                 return verify_and_record(state, job, inputs, run, attempt, desktop, sha256, saved_session,
-                                         save_metadata, recovered=True)
+                                         save_metadata, recovered=True,
+                                         procedure_qualification=retry_qualification if attempts > 1 else None)
         if readback.exists():
             raise ValueError('A prior readback is unresolved; operator intervention is required before a new save.')
         desktop.verify_retry_base(run.base)
@@ -606,24 +608,24 @@ def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_fo
         if current != result or copy.resolve() != copy or copy.with_name('~$' + copy.name).exists():
             raise ValueError('The copy changed after inspection; operator intervention is required.')
         if new_attempt is None:
-            if desktop.evidence_class == 'native-desktop':
-                raise ValueError('No valid copy was left; native retry is not qualified. Keep the copy for operator review.')
             raise ValueError('No valid copy was left; use an explicit retry to write a fresh copy from the same inputs.')
         if attempts == 3:
             raise ValueError('Attempt limit reached; operator intervention is required.')
         retry_copy, retry_desktop = new_attempt()
-        if retry_desktop.evidence_class == 'native-desktop':
-            raise ValueError('Native retry after an invalid save is not qualified.')
+        if retry_desktop.evidence_class != desktop.evidence_class:
+            raise ValueError('Retry requires the same evidence class as the interrupted attempt.')
         if retry_copy.resolve() == copy.resolve():
             raise ValueError('Retry requires a fresh copy, not the interrupted destination.')
-        return run_attempt(state, job, inputs, retry_copy, retry_desktop, run, path)
+        return run_attempt(state, job, inputs, retry_copy, retry_desktop, run, path,
+                           procedure_qualification=retry_qualification)
 
     return exclusively(state, job, recover_attempt)
 
 
 def verify_and_record(state: Path, job: str, inputs: VerifiedInput, run: JobRun, attempt: Attempt,
                       desktop: Desktop, sha256: str, saved_session: str, save_metadata: list[str], *,
-                      recovered: bool = False, save_exit: str | None = None) -> dict[str, Any]:
+                      recovered: bool = False, save_exit: str | None = None,
+                      procedure_qualification: str | None = None) -> dict[str, Any]:
     plan, merge = run.plan, run.merge
     copy = Path(attempt.copy)
     if digest(workbook_bytes(copy)) != sha256:
@@ -648,7 +650,8 @@ def verify_and_record(state: Path, job: str, inputs: VerifiedInput, run: JobRun,
               'job': job, 'attempt': attempt.attempt, 'mode': 'synthetic', 'environment': desktop.environment,
               'evidence_class': desktop.evidence_class,
               'qualification': desktop.qualification,
-              'procedure_qualification': require_job_procedure() if native else 'portable simulation only',
+              'procedure_qualification': (procedure_qualification or require_job_procedure())
+              if native else 'portable simulation only',
               'output_version': f'pq-{attempt.attempt}',
               'output_sha256': sha256, 'verification': 'verified' if native else 'simulated',
               'acceptance': 'not-accepted',
@@ -941,6 +944,12 @@ class PilotDesktop:
                         return None
                     cleanup_digests.add(cleanup['sha256'])
             self.pilot.require_private(copy, copy.with_name('plan.json'), self.work / 'report.json')
+            saved = self.work / 'save.json'
+            if os.path.lexists(saved):
+                self.pilot.require_private(saved)
+                receipt = json.loads(self.pilot.read_bounded(saved, self.pilot.MAX_XML))
+                if receipt != {'sha256': digest(workbook_bytes(copy))}:
+                    return None
             if cleanup_digests and cleanup_digests != {digest(workbook_bytes(copy))}:
                 return None
         except (KeyError, TypeError, ValueError, OSError, self.pilot.Blocked):
@@ -961,12 +970,20 @@ class PilotDesktop:
         return changes
 
 
+def require_native_retry() -> str:
+    if NATIVE_RETRY_QUALIFICATION is None:
+        raise ValueError('Native retry after an invalid save is not qualified.')
+    return NATIVE_RETRY_QUALIFICATION
+
+
 def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_store: Path,
                 baseline: str, single_writer: bool, *, recovering: bool = False,
                  retry_invalid: bool = False, allow_forced_cleanup: bool = False) -> dict[str, Any]:
     require_job_procedure()
     if retry_invalid:
-        raise ValueError('Native retry after an invalid save is not qualified.')
+        if not recovering:
+            raise ValueError('Retry requires recover, not start.')
+        require_native_retry()
     if not single_writer or os.name != 'nt':
         raise ValueError('Requires a controlled, logged-in Windows session guaranteed to have one writer.')
     plan = IntegrationPlan(**json.loads(job_path(state, job).read_bytes())['plan'])
@@ -995,15 +1012,16 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
                            sync_path, digest(sync_bytes))
     qualification = select_qualification(version('pywin32'))
     parent = Path(tempfile.gettempdir()).resolve() / 'kilo'
-    candidate: Path
+    candidate: Path | None = None
 
     def fresh() -> tuple[Path, Desktop]:
         nonlocal candidate
         parent.mkdir(exist_ok=True)
         work, _, store = pilot.create_pilot_workspace(parent)
-        candidate = store / 'candidates' / LABEL / 'workbook.xlsx'
-        candidate.parent.mkdir(parents=True)
-        return candidate, PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
+        copy = store / 'candidates' / LABEL / 'workbook.xlsx'
+        copy.parent.mkdir(parents=True)
+        candidate = copy
+        return copy, PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
 
     def previous(copy: Path) -> Desktop:
         nonlocal candidate
@@ -1017,10 +1035,12 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
         return PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
 
     if recovering:
-        report = recover(state, job, issue, inputs, previous, None, single_writer=single_writer)
+        report = recover(state, job, issue, inputs, previous, fresh if retry_invalid else None,
+                         single_writer=single_writer)
     else:
         copy, desktop = fresh()
         report = start(state, job, issue, inputs, copy, desktop, single_writer=single_writer)
+    assert candidate is not None
     print(f'Private verified copy ({report["output_version"]}): {candidate}', file=sys.stderr)
     return report
 
@@ -1074,7 +1094,8 @@ def main() -> None:
         manual.add_argument('--baseline', required=True, help='Reviewed Power Query export relative to the project root.')
         manual.add_argument('--controlled-one-writer', action='store_true')
         if action == 'recover':
-            manual.add_argument('--retry-invalid', action='store_true', help='Reserved; native retry writes are not qualified.')
+            manual.add_argument('--retry-invalid', action='store_true',
+                                help='Allow a fresh save only after proving the prior attempt stopped without a valid result.')
         manual.add_argument('--allow-forced-cleanup', action='store_true',
                             help='Confirm the project and task authorize terminating only the verified owned Excel process.')
     evidence = commands.add_parser('publish', help='Emit the persisted Markdown only; never open or save a workbook.')
