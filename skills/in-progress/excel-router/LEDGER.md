@@ -1,6 +1,6 @@
 # Trial ledger
 
-[`trials.jsonl`](trials.jsonl) is the versioned trial ledger in this repo. It starts empty: the portable replay tests are simulated and do not qualify any method. The ledger records scope and results; it grants neither access to a workbook nor permission to run a method.
+[`trials.jsonl`](trials.jsonl) is the versioned trial ledger in this repo. The portable replay tests are simulated and do not qualify any method. The ledger records scope and results; it grants neither access to a workbook nor permission to run a method. The [#33 evidence](https://github.com/ciahciach/skills/issues/33#issuecomment-7346040631) covers the first records, including the [original process hold](https://github.com/ciahciach/skills/issues/33#issuecomment-7344885448) and [its reconciliation](https://github.com/ciahciach/skills/issues/33#issuecomment-7345204874). Human compile and interactive sign-off are not automated method qualifications.
 
 ## Record after each attempt
 
