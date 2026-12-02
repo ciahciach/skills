@@ -97,7 +97,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers import expat
 from zipfile import BadZipFile, ZipFile
 
-from excel_power_query import MODEL, M_SOURCE, QueryBlocked, check_expression, connection_query, read_mashup
+from excel_power_query import IncompleteMashup, MODEL, M_SOURCE, QueryBlocked, check_expression, connection_query, read_mashup
 from excel_pq_desktop import BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M
 
 
@@ -1375,6 +1375,8 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     def spans(raw):
         found: dict[str, list[tuple[str, int, int]]] = {}
         if b'<!' in raw or b'\0' in raw:
+            if synthetic_pq_job_geometry:
+                raise Blocked('Could not verify preservation of adjacent workbook parts.')
             return found
         parser = expat.ParserCreate(namespace_separator=' ')
         stack: list[str] = []
@@ -1427,6 +1429,8 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     try:
         left, right = spans(old), spans(new)
     except expat.ExpatError:
+        if synthetic_pq_job_geometry:
+            raise Blocked('Could not verify preservation of adjacent workbook parts.') from None
         return None
     changes = []
     edits: tuple[list[tuple[int, int]], list[tuple[int, int]]] = ([], [])
@@ -1461,10 +1465,14 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     return changes if masked(old, edits[0]) == masked(new, edits[1]) else None
 
 
+class NoSavedQuery(Blocked):
+    """The inspected workbook contained no saved Power Query M."""
+
+
 def checked_query_snapshot(data):
     _, _, snapshot = workbook_artifacts(data, '.xlsx', power_query=True)
     if snapshot is None:
-        raise Blocked('No supported saved Power Query M was found.')
+        raise NoSavedQuery('No supported saved Power Query M was found.')
     if snapshot.wiring['hasDataModel'] or snapshot.risky_open:
         raise Blocked('Data Model, unknown connections, or unsafe opening effects are outside the Power Query pilot.')
     return snapshot
@@ -1969,24 +1977,36 @@ def vba_workflow(root, store, args):
     print('Verified saved workbook parts and attested VBA readback. No synchronization was performed.')
 
 
+class QueryCopyMismatch(Blocked):
+    """A completed comparison showed that the copy differs from the approved result."""
+
+
 def verify_query_copy(data, snapshot, result, expected, folder, *, synthetic_pq_job_geometry=False):
-    observed = checked_query_snapshot(result)
+    try:
+        observed = checked_query_snapshot(result)
+    except (NoSavedQuery, IncompleteMashup, BadZipFile, KeyError) as error:
+        raise QueryCopyMismatch('The saved copy has no verifiable Power Query package.') from error
     if observed.queries != expected:
-        raise Blocked('Saved M differs from the approved edit or an adjacent query changed.')
+        raise QueryCopyMismatch('Saved M differs from the approved edit or an adjacent query changed.')
     if observed.wiring != snapshot.wiring:
-        raise Blocked('Power Query load wiring changed.')
+        raise QueryCopyMismatch('Power Query load wiring changed.')
     before = preserved_parts(data, snapshot.part)
-    after = preserved_parts(result, observed.part)
+    try:
+        after = preserved_parts(result, observed.part)
+    except BadZipFile as error:
+        raise QueryCopyMismatch('The saved copy has a damaged package part.') from error
     workbook_changed = False
     if snapshot.workbook_part == observed.workbook_part == 'xl/workbook.xml':
         workbook_changed = before.pop('xl/workbook.xml') != after.pop('xl/workbook.xml')
     if observed.part != snapshot.part or observed.metadata != snapshot.metadata or before != after:
-        raise Blocked('Could not verify preservation of adjacent workbook parts.')
+        raise QueryCopyMismatch('Could not verify preservation of adjacent workbook parts.')
     save_metadata = []
     if workbook_changed:
         save_metadata = excel_copy_metadata_changes(data, result, folder,
                                                     synthetic_pq_job_geometry=synthetic_pq_job_geometry)
     if save_metadata is None:
+        if synthetic_pq_job_geometry:
+            raise QueryCopyMismatch('Could not verify preservation of adjacent workbook parts.')
         raise Blocked('Could not verify preservation of adjacent workbook parts.')
     return save_metadata
 

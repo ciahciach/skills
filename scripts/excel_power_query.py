@@ -12,6 +12,10 @@ class QueryBlocked(Exception):
     pass
 
 
+class IncompleteMashup(QueryBlocked):
+    """The known-format mashup is missing bytes declared in its envelope."""
+
+
 MASHUP = '{http://schemas.microsoft.com/DataMashup}DataMashup'
 SECTION = 'Formulas/Section1.m'
 IDENTIFIER = r'(?:[A-Za-z_][A-Za-z0-9_]*|#"[A-Za-z_][A-Za-z0-9_ ]*")'
@@ -90,16 +94,20 @@ def read_mashup(book, credential, limit):
     if len(element) or not element.text or set(element.attrib) - {'sqmid'}:
         raise QueryBlocked('Unsupported Power Query mashup envelope.')
     payload = base64.b64decode(''.join(element.text.split()), validate=True)
+    if payload[:4] != b'\0' * 4:
+        raise QueryBlocked('Unsupported Power Query mashup format.')
     offset = 4
     chunks = []
     for _ in range(4):
         if offset + 4 > len(payload):
-            raise QueryBlocked('Incomplete Power Query mashup.')
+            raise IncompleteMashup('Incomplete Power Query mashup.')
         size, = struct.unpack_from('<I', payload, offset)
         offset += 4
+        if offset + size > len(payload):
+            raise IncompleteMashup('Incomplete Power Query mashup.')
         chunks.append(payload[offset:offset + size])
         offset += size
-    if payload[:4] != b'\0' * 4 or offset != len(payload):
+    if offset != len(payload):
         raise QueryBlocked('Unsupported Power Query mashup format.')
     with ZipFile(BytesIO(chunks[0])) as package:
         parts = package.infolist()
