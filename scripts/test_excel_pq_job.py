@@ -53,7 +53,7 @@ class FixtureDesktop:
     def verify_retry_base(self, base):
         pass
 
-    def confirm_stopped(self, copy):
+    def confirm_stopped(self, copy) -> str | None:
         return None
 
     def recover_readback(self, copy, saved_sha256):
@@ -201,6 +201,7 @@ class IntegrationJobTest(unittest.TestCase):
 
                 def command(*args, data=None, r1_diagnostics=False):
                     self.assertTrue(r1_diagnostics)
+                    assert data is not None
                     phase = json.loads(data)['phase']
                     phases.append(phase)
                     if phase == 'save':
@@ -614,6 +615,7 @@ class IntegrationJobTest(unittest.TestCase):
                     self.assertEqual(exit.exception.code, 1)
                     self.assertIn('No pinned qualification for this job procedure', stderr.getvalue())
             with (patch.object(workflow, 'require_job_procedure', return_value='start-and-readback-only'),
+                  patch.object(workflow, 'NATIVE_RETRY_QUALIFICATION', None),
                   patch.object(workflow, 'workbook_bytes', side_effect=AssertionError('opened workbook')),
                   patch.object(workflow, 'onboarding', side_effect=AssertionError('entered staging')),
                   self.assertRaisesRegex(ValueError, 'Native retry after an invalid save is not qualified')):
@@ -644,7 +646,8 @@ class IntegrationJobTest(unittest.TestCase):
                     'formulas': {}, 'wiring': [],
                 })
                 qualified = VerifiedInput(PLAN.source_sha, b'proposal', native.R1_INPUT_SHA256, root / 'input.xlsx')
-                with self.assertRaisesRegex(ValueError, 'Native retry after an invalid save is not qualified'):
+                with (patch.object(workflow, 'NATIVE_RETRY_QUALIFICATION', None),
+                      self.assertRaisesRegex(ValueError, 'Native retry after an invalid save is not qualified')):
                     workflow.recover(root, job, PLAN.issue, qualified, lambda _: desktop, self.fail, single_writer=True)
 
     def test_cli_rejects_a_second_job_store_before_intake_or_execution(self):
@@ -702,7 +705,9 @@ class IntegrationJobTest(unittest.TestCase):
             self.assertFalse(copy.exists())
 
     def test_retry_uses_pinned_inputs_and_never_overwrites_an_invalid_copy(self):
-        with TemporaryDirectory() as directory:
+        with (TemporaryDirectory() as directory,
+              patch.object(workflow, 'require_native_input'),
+              patch.object(workflow, 'NATIVE_RETRY_QUALIFICATION', 'synthetic retry evidence')):
             state = Path(directory).resolve()
             base, copy, fresh = (state / name for name in ('base.xlsx', 'copy.xlsx', 'fresh.xlsx'))
             base.write_bytes(b'base')
@@ -736,6 +741,7 @@ class IntegrationJobTest(unittest.TestCase):
                         raise ValueError('Pinned base failed complete package validation')
 
             old, retry = InvalidDesktop(), FixtureDesktop()
+            old.evidence_class = retry.evidence_class = 'native-desktop'
             with self.assertRaises(TimeoutError):
                 start(state, job, 57, inputs, copy, old, single_writer=True)
             with self.assertRaisesRegex(ValueError, 'pinned identity'):
@@ -760,6 +766,7 @@ class IntegrationJobTest(unittest.TestCase):
                                       single_writer=True)
             self.assertEqual(report['output_sha256'], digest(b'saved'))
             self.assertEqual(report['proposal_sha256'], digest(b'proposal'))
+            self.assertEqual(report['procedure_qualification'], 'synthetic retry evidence')
             self.assertEqual((old.saves, old.reopens, retry.saves), (1, 0, 1))
             self.assertEqual(copy.read_bytes(), b'incomplete')
             self.assertEqual(base.read_bytes(), b'base')
@@ -931,6 +938,15 @@ class IntegrationJobTest(unittest.TestCase):
                 self.assertEqual(desktop.confirm_stopped(copy), 'a' * 32)
                 copy.write_bytes(b'changed')
                 self.assertIsNone(desktop.confirm_stopped(copy))
+                pending.unlink()
+                finished.unlink()
+                saved = work / 'save.json'
+                saved.write_text(json.dumps({'sha256': digest(b'saved')}), encoding='utf-8')
+                self.assertIsNone(desktop.confirm_stopped(copy))
+                copy.unlink()
+                self.assertIsNone(desktop.confirm_stopped(copy))
+                copy.write_bytes(b'saved')
+                self.assertEqual(desktop.confirm_stopped(copy), 'a' * 32)
 
     def test_native_save_attests_only_after_the_exact_process_exits(self):
         with TemporaryDirectory() as directory:
