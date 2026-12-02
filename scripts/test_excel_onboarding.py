@@ -14,7 +14,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from xml.sax.saxutils import escape
-from zipfile import ZipFile, ZipInfo
+from xml.etree import ElementTree as ET
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 
 SCRIPT = Path(__file__).with_name('excel-onboarding.py')
@@ -1034,17 +1035,117 @@ class OnboardingTest(unittest.TestCase):
                               'workbookView.windowWidth', 'workbookView.windowHeight']
                     if sys.platform == 'win32':
                         fields.insert(0, 'absPath.url')
-                    self.assertEqual(job.verify_package(base, b'', candidate), fields)
+                    self.assertEqual(job.verify_package(base, candidate.read_bytes(), candidate.parent), fields)
                 else:
-                    with self.assertRaisesRegex(pilot.Blocked, 'preservation of adjacent workbook parts'):
-                        job.verify_package(base, b'', candidate)
+                    with self.assertRaisesRegex(job_workflow.InvalidCopy, 'preservation of adjacent workbook parts'):
+                        job.verify_package(base, candidate.read_bytes(), candidate.parent)
 
         with self.subTest(case='geometry-with-two-existing-views'):
             self.save_query_fixture(self.book, 1, copy_metadata=metadata(old + old, '1', candidate.parent))
             self.save_query_fixture(candidate, 2, copy_metadata=metadata(new + old, '1', candidate.parent))
             with patch.object(job_workflow, 'EXPECTED', expected), self.assertRaisesRegex(
-                    pilot.Blocked, 'preservation of adjacent workbook parts'):
-                job.verify_package(self.book.read_bytes(), b'', candidate)
+                    job_workflow.InvalidCopy, 'preservation of adjacent workbook parts'):
+                job.verify_package(self.book.read_bytes(), candidate.read_bytes(), candidate.parent)
+
+        with self.subTest(case='saved-copy-has-no-M'):
+            save_fixture(candidate, '2+2')
+            with self.assertRaisesRegex(job_workflow.InvalidCopy, 'no verifiable Power Query package'):
+                job.verify_package(base, candidate.read_bytes(), candidate.parent)
+
+        with self.subTest(case='saved-ZIP-missing-required-content-types'):
+            damaged = BytesIO()
+            with ZipFile(BytesIO(base)) as original, ZipFile(damaged, 'w') as package:
+                for name in original.namelist():
+                    if name != '[Content_Types].xml':
+                        package.writestr(name, original.read(name))
+            with self.assertRaisesRegex(job_workflow.InvalidCopy, 'no verifiable Power Query package'):
+                job.verify_package(base, damaged.getvalue(), candidate.parent)
+
+        with self.subTest(case='saved-Mashup-truncated'):
+            damaged = BytesIO()
+            with ZipFile(BytesIO(base)) as original, ZipFile(damaged, 'w') as package:
+                for name in original.namelist():
+                    raw = original.read(name)
+                    if name == 'customXml/item2.xml':
+                        raw = b'<DataMashup xmlns="http://schemas.microsoft.com/DataMashup">AAAAAA==</DataMashup>'
+                    package.writestr(name, raw)
+            with self.assertRaisesRegex(job_workflow.InvalidCopy, 'no verifiable Power Query package'):
+                job.verify_package(base, damaged.getvalue(), candidate.parent)
+
+        with self.subTest(case='base-comparison-is-unreadable'):
+            self.save_query_fixture(candidate, 2, copy_metadata=metadata(new, '2', candidate.parent))
+            with (patch.object(job_workflow, 'EXPECTED', expected),
+                  patch.object(pilot, 'preserved_parts', side_effect=BadZipFile('Bad CRC in base')),
+                  self.assertRaisesRegex(BadZipFile, 'Bad CRC in base')):
+                job.verify_package(base, candidate.read_bytes(), candidate.parent)
+
+        for malformed in (False, True):
+            self.save_query_fixture(self.book, 1, copy_metadata=metadata(old, '1', self.repo / 'old'))
+            self.save_query_fixture(candidate, 2, copy_metadata=metadata(
+                new.replace('activeTab="0"', 'activeTab="1"'), '2', candidate.parent))
+            invalid = candidate.read_bytes()
+            if malformed:
+                damaged = BytesIO()
+                with ZipFile(BytesIO(invalid)) as original, ZipFile(damaged, 'w') as package:
+                    for name in original.namelist():
+                        raw = b'<workbook><' if name == 'xl/workbook.xml' else original.read(name)
+                        package.writestr(name, raw)
+                invalid = damaged.getvalue()
+            candidate.unlink()
+            inputs = job_workflow.VerifiedInput('1' * 40, b'proposal', 'v1', self.book)
+            plan = job_workflow.IntegrationPlan(1, inputs.source_sha, job_workflow.digest(inputs.proposal),
+                                               inputs.version, job_workflow.digest(self.book.read_bytes()))
+            merge_sha = ('3' if malformed else '2') * 40
+            identifier = job_workflow.register(self.store, job_workflow.MergeReceipt(
+                'owner/repo', 1, merge_sha, 'maintainer', 'main'), plan, {'maintainer'})
+            assert identifier is not None
+
+            class InterruptedSave(job_workflow.PilotDesktop):
+                evidence_class = 'portable-simulation'
+
+                def preflight(self, base, proposal):
+                    return expected, ()
+
+                def save(self, copy, input_sha256):
+                    copy.write_bytes(invalid)
+                    raise job_workflow.UnresolvedDesktop()
+
+                def confirm_stopped(self, copy):
+                    return 'save-session'
+
+            class RetrySave(InterruptedSave):
+                save_count = 0
+
+                def save(self, copy, input_sha256):
+                    self.save_count += 1
+                    copy.write_bytes(valid)
+                    return job_workflow.Observation('save', job_workflow.digest(valid), False, False, False)
+
+                def reopen(self, copy, saved_sha256):
+                    return job_workflow.Observation('reopen', saved_sha256, False, False, False, True, expected)
+
+            fresh = self.repo / 'fresh.xlsx'
+            self.save_query_fixture(fresh, 2, copy_metadata=metadata(new, '2', fresh.parent))
+            valid = fresh.read_bytes()
+            fresh.unlink()
+            desktop = InterruptedSave(pilot, self.repo, plan, 'fixture-only')
+            retry = RetrySave(pilot, self.repo, plan, 'fixture-only')
+            with self.subTest(case='ambiguous-workbook-XML' if malformed else 'explicit-active-tab-retry'):
+                with self.assertRaises(job_workflow.UnresolvedDesktop):
+                    job_workflow.start(self.store, identifier, 1, inputs, candidate, desktop, single_writer=True)
+                with patch.object(job_workflow, 'EXPECTED', expected):
+                    if malformed:
+                        with self.assertRaises(ET.ParseError):
+                            job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop, self.fail,
+                                                 single_writer=True)
+                        self.assertFalse(fresh.exists())
+                        self.assertEqual(retry.save_count, 0)
+                    else:
+                        report = job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop,
+                                                      lambda: (fresh, retry), single_writer=True)
+                        self.assertEqual(retry.save_count, 1)
+                        self.assertEqual(report['output_sha256'], job_workflow.digest(valid))
+                        self.assertEqual(candidate.read_bytes(), invalid)
 
     def test_power_query_plan_blocks_inventory_new_queries_and_two_sided_drift(self):
         self.save_query_fixture(self.book, 1)

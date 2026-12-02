@@ -9,7 +9,8 @@
 | Authorized merge | `$merge_sha` |
 | Job / attempt | `$job` / `$attempt` |
 | Desktop and interface | $environment |
-| Matching qualification | $qualification |
+| Baseline profile reference | $qualification |
+| Procedure qualification (separate from this attempt's verification) | $procedure_qualification |
 | Source commit | `$source_sha` |
 | Proposal SHA-256 | `$proposal_sha256` |
 | Input version / SHA-256 | `$input_version` / `$input_sha256` |
@@ -21,6 +22,8 @@
 | Save evidence | $save_evidence |
 | Passive package evidence | $package_evidence |
 | Reopen evidence | $reopen_evidence |
+| Excel process after save | $save_process_exit |
+| Excel process after readback | $readback_process_exit |
 | Read-back tables, ranges and connections | $load_destinations |
 | Package-confirmed connection to query mappings | $connection_queries |
 | Data Model present | $data_model_present |

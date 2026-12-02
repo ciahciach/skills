@@ -1,9 +1,11 @@
 """One controlled, manually started Power Query integration job."""
 
 import argparse
+import ctypes
 from dataclasses import asdict, dataclass
 from functools import cache
 import hashlib
+from importlib import import_module
 from importlib.metadata import version
 from importlib.util import module_from_spec, spec_from_file_location
 from io import BytesIO
@@ -12,6 +14,7 @@ import os
 from pathlib import Path
 import posixpath
 import re
+import sqlite3
 from string import Template
 import subprocess
 import sys
@@ -21,7 +24,9 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from excel_pq_desktop import BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M
+from excel_pq_desktop import (BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M, R1, R1_CODE,
+                              R1_FAILURE_CODES, R1_INPUT_SHA256, R1_NOOP_D01, exited, job_invocation, r1_paths,
+                              r1_save_evidence, r1_trial_scope, require_job_procedure, valid_process_identities)
 
 
 TOOLS = Path(__file__).resolve().parent
@@ -104,6 +109,7 @@ class Observation:
     read_only: bool = False
     formulas: dict[str, str] | None = None
     wiring: tuple[str, ...] = ()
+    process_exit: str | None = None
 
 
 class Desktop(Protocol):
@@ -119,15 +125,275 @@ class Desktop(Protocol):
     def preflight(self, base: bytes, proposal: bytes) -> tuple[dict[str, str], tuple[str, ...]]: ...
     def save(self, copy: Path, input_sha256: str) -> Observation: ...
     def reopen(self, copy: Path, saved_sha256: str) -> Observation: ...
-    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> list[str]: ...
+    def verify_package(self, base: bytes, result: bytes, folder: Path) -> list[str]: ...
+    def verify_retry_base(self, base: bytes) -> None: ...
+    def confirm_stopped(self, copy: Path) -> str | None: ...
+    def recover_readback(self, copy: Path, saved_sha256: str) -> Observation: ...
 
 
 class UnresolvedDesktop(Exception):
     """A desktop probe did not return a clean process result."""
 
 
+class DesktopWorkerFailure(ValueError):
+    """Redacted diagnostics built from the allowlisted worker stages."""
+
+
+def require_native_input(version: str, sha256: str = R1_INPUT_SHA256) -> None:
+    require_job_procedure()
+    if (version, sha256) != (R1_INPUT_SHA256, R1_INPUT_SHA256):
+        raise ValueError('The job is outside the exact synthetic input qualified for native start and recovery.')
+
+
+class InvalidCopy(ValueError):
+    """The passive verifier definitively rejected the persisted package."""
+
+
 def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+# Portable admission only. No CLI or desktop adapter calls these boundaries.
+
+
+def stage_r1_workspace(repo: Path, revision: str, base: Path, parent: Path, *, trial: str = R1) -> tuple[Path, Path, Path]:
+    r1_trial_scope(trial, 'noop')
+    if not re.fullmatch(r'[0-9a-f]{40}', revision):
+        raise ValueError('Supply the exact reviewed revision tree.')
+    code = {name: git(repo, 'show', f'{revision}:scripts/{name}') for name in R1_CODE}
+    # Git blobs supply the executed bytes, not mutable worktree paths.
+    if any((TOOLS / name).read_bytes().replace(b'\r\n', b'\n') != content for name, content in code.items()):
+        raise ValueError('The local code does not match the reviewed revision.')
+    if parent != Path(tempfile.gettempdir()).resolve() / 'kilo' or not parent.is_dir():
+        raise ValueError('Use the existing temporary qualification directory.')
+    pilot = onboarding()
+    if base != base.resolve(strict=True):
+        raise ValueError('Use the canonical synthetic workbook path.')
+    pilot.require_private(base.parent, base)
+    data = workbook_bytes(base)
+    if digest(data) != R1_INPUT_SHA256:
+        raise ValueError('Workbook does not match the pinned synthetic input.')
+    pilot.require_private(parent)
+    work, fixture, store = pilot.create_pilot_workspace(parent)
+    tools = work / 'runner'
+    tools.mkdir()
+    pilot.require_private(work, fixture, store, tools)
+    for name, content in code.items():
+        pilot.write_once(tools / name, content)
+    staged_base = fixture / 'base.xlsx'
+    pilot.write_once(staged_base, data)
+    pilot.require_private(staged_base, *(tools / name for name in code))
+    write_once(work / 'qualification-input.json', {'trial': trial, 'revision': revision, 'input_sha256': digest(data),
+                                                     'code': {name: digest(content) for name, content in code.items()}})
+    manifest_sha = digest((work / 'qualification-input.json').read_bytes())
+    claim = {'trial': trial, 'workspace': work.name, 'manifest_sha256': manifest_sha}
+    try:
+        write_once(parent / f'{trial}.claim.json', claim)
+    except FileExistsError:
+        raise ValueError('Qualification is already claimed; operator intervention is required.') from None
+    write_once(work / f'{trial}.claim.json', claim)
+    return work, staged_base, tools
+
+
+def r1_phase(work: Path, action: str, copy: Path, expected_sha: str, *, repo: Path, revision: str,
+             trial: str = R1) -> dict[str, Any]:
+    r1_trial_scope(trial, action)
+    target, invocation = r1_paths(work, action)
+    if copy != target:
+        raise ValueError('Qualification phase does not match the pinned workspace.')
+    pilot = onboarding()
+    manifest = work / 'qualification-input.json'
+    claim = work / f'{trial}.claim.json'
+    worker = work / 'runner' / 'excel_pq_desktop.py'
+    anchor = work.parent / f'{trial}.claim.json'
+    pilot.require_private(work.parent, work, copy.parent, copy, manifest, claim, anchor, worker.parent,
+                          work / 'report.json', work / 'fixture', work / 'fixture' / 'base.xlsx',
+                          *(worker.parent / name for name in R1_CODE))
+    if action in ('save', 'recover-reopen'):
+        pilot.require_private(copy.with_name('plan.json'))
+    raw = manifest.read_bytes()
+    manifest_sha = digest(raw)
+    if (not re.fullmatch(r'[0-9a-f]{40}', revision) or json.loads(raw)['revision'] != revision
+            or json.loads(claim.read_bytes()) != {'trial': trial, 'workspace': work.name, 'manifest_sha256': manifest_sha}
+            or claim.read_bytes() != anchor.read_bytes()
+            or any((worker.parent / name).resolve() != worker.parent / name
+                   or (worker.parent / name).read_bytes() != git(repo, 'show', f'{revision}:scripts/{name}')
+                   for name in R1_CODE)
+            or digest(workbook_bytes(copy)) != expected_sha):
+        raise ValueError('Qualification phase does not match the pinned workspace.')
+    write_once(invocation, {'action': action, 'sha256': expected_sha})
+    contract = {'parent_pid': os.getpid(), 'repo': str(repo), 'revision': revision, 'phase': action, 'trial': trial,
+                'path': str(copy), 'sha256': expected_sha, 'invocation': str(invocation),
+                'manifest_sha256': manifest_sha}
+    response = command(sys.executable, '-I', '-B', '-X', 'utf8', str(worker), 'qualify-r1',
+                       str(copy), expected_sha, data=json.dumps(contract).encode('utf-8'), r1_diagnostics=True)
+    # Only a clean child exit reaches this point. A save response is not recovery evidence.
+    return {} if action == 'save' else json.loads(response)
+
+
+def r1_verify_noop(work: Path, copy: Path, launch: Callable[[Path, str, Path, str], dict[str, Any]]) -> None:
+    base_path = work / 'fixture' / 'base.xlsx'
+    target, _ = r1_paths(work, 'noop')
+    if copy != target or base_path.resolve() != base_path:
+        raise ValueError('Qualification no-op is outside its canonical workspace.')
+    pilot = onboarding()
+    pilot.require_private(work, copy.parent, copy, base_path.parent, base_path)
+    base = workbook_bytes(base_path)
+    saved = launch(work, 'noop', copy, R1_INPUT_SHA256)
+    result = workbook_bytes(copy)
+    sha256 = digest(result)
+    snapshot = pilot.checked_query_snapshot(base)
+    if digest(base) != R1_INPUT_SHA256 or saved['sha256'] != sha256:
+        raise ValueError('Qualification no-op has no matching saved copy.')
+    pilot.verify_query_copy(base, snapshot, result, snapshot.queries, copy.parent)
+    readback = launch(work, 'reopen', copy, sha256)
+    if (readback['sha256'] != sha256 or saved['session'] == readback['session']
+            or readback['readOnly'] is not True or readback['queries'] != snapshot.queries
+            or tuple(readback['wiring']) != WIRING):
+        raise ValueError('Qualification no-op readback did not preserve the workbook.')
+    write_once(work / 'r1-noop.verified', {'manifest_sha256': digest((work / 'qualification-input.json').read_bytes()),
+                                          'input_sha256': R1_INPUT_SHA256, 'sha256': sha256})
+
+
+def r1_recover_saved(work: Path, copy: Path, launch: Callable[[Path, str, Path, str], dict[str, Any]]) -> dict[str, Any]:
+    base_path = work / 'fixture' / 'base.xlsx'
+    manifest = work / 'qualification-input.json'
+    target, _ = r1_paths(work, 'recover-reopen')
+    if copy != target or any(path.resolve() != path for path in (base_path, manifest)):
+        raise ValueError('Qualification result is outside its canonical workspace.')
+    pilot = onboarding()
+    pilot.require_private(work, copy.parent, copy, base_path.parent, base_path, manifest)
+
+    def receipt(path: Path) -> Any:
+        pilot.require_private(path)
+        return json.loads(path.read_bytes())
+
+    try:
+        sha256, session = r1_save_evidence(work, digest(manifest.read_bytes()), receipt,
+                                           lambda: import_module('win32api').GetComputerName(), exited)
+    except (KeyError, OSError, TypeError, ValueError, pilot.Blocked):
+        raise ValueError('Qualification result is unresolved; operator intervention is required.') from None
+    base = workbook_bytes(base_path)
+    result = workbook_bytes(copy)
+    if digest(base) != R1_INPUT_SHA256 or digest(result) != sha256:
+        raise ValueError('Qualification result does not match the saved copy.')
+    pilot.verify_query_copy(base, pilot.checked_query_snapshot(base), result, EXPECTED, copy.parent,
+                            synthetic_pq_job_geometry=True)
+    report = launch(work, 'recover-reopen', copy, sha256)
+    if (report['sha256'] != sha256 or report['session'] == session or report['queries'] != EXPECTED
+            or report['readOnly'] is not True or tuple(report['wiring']) != WIRING):
+        raise ValueError('Qualification readback does not match the approved M and load wiring.')
+    return report
+
+
+def coordinate_r1(repo: Path, reviewed_revision: str, workbook: Path) -> dict[str, Any]:
+    """One synthetic run for response loss after a confirmed close, not forced termination."""
+    return _coordinate_trial(repo, reviewed_revision, workbook, R1)
+
+
+def coordinate_r1_noop_d01(repo: Path, reviewed_revision: str, workbook: Path) -> dict[str, Any]:
+    """One diagnostic save without edits, then read-only verification. Never recover or retry."""
+    return _coordinate_trial(repo, reviewed_revision, workbook, R1_NOOP_D01)
+
+
+def _coordinate_trial(repo: Path, reviewed_revision: str, workbook: Path, trial: str) -> dict[str, Any]:
+    repo = repo.resolve(strict=True)
+    parent = Path(tempfile.gettempdir()).resolve() / 'kilo'
+    scope = {} if trial == R1 else {'trial': trial}
+    work, base, _ = stage_r1_workspace(repo, reviewed_revision, workbook, parent, **scope)
+    pilot = onboarding()
+    data = workbook_bytes(base)
+
+    def launch(folder: Path, action: str, copy: Path, sha256: str) -> dict[str, Any]:
+        return r1_phase(folder, action, copy, sha256, repo=repo, revision=reviewed_revision, **scope)
+
+    plan = {'baseSha256': R1_INPUT_SHA256, 'integration': {'trial': trial, 'revision': reviewed_revision}}
+    plan['planSha256'] = digest(json.dumps(plan, sort_keys=True).encode())
+    write_once(work / 'report.json', {'phases': {'plan': {'plan': plan, 'approved': True, 'afterM': EDITED_M}}})
+    noop = work / 'noop' / 'workbook.xlsx'
+    noop.parent.mkdir()
+    pilot.require_private(noop.parent)
+    pilot.write_once(noop, data, writable=True)
+    r1_verify_noop(work, noop, launch)
+    if trial == R1_NOOP_D01:
+        return {'trial': trial, 'revision': reviewed_revision, 'no_op': 'verified'}
+    copy = work / 'private' / 'candidates' / LABEL / 'workbook.xlsx'
+    copy.parent.mkdir(parents=True)
+    pilot.require_private(copy.parent)
+    pilot.write_once(copy, data, writable=True)
+    write_once(copy.with_name('plan.json'), {'planSha256': plan['planSha256']})
+    # Do not use the save response for recovery, and never rerun the save.
+    launch(work, 'save', copy, R1_INPUT_SHA256)
+    return r1_recover_saved(work, copy, launch)
+
+
+@dataclass(frozen=True)
+class QualificationIdentity:
+    worker_pid: int
+    worker_birth: str
+    excel_pid: int
+    excel_birth: str
+
+    def is_valid(self) -> bool:
+        return (all(type(pid) is int and 0 < pid < 2**32 for pid in (self.worker_pid, self.excel_pid))
+                and self.worker_pid != self.excel_pid
+                and all(type(birth) is str and bool(birth.strip()) for birth in (self.worker_birth, self.excel_birth)))
+
+
+def qualification_claim(state: Path, base: bytes, action: str,
+                        activate: Callable[[], QualificationIdentity | None]) -> QualificationIdentity | None:
+    if action not in ('no-op', 'save', 'interrupt'):
+        raise ValueError('Operation is outside qualification scope.')
+    if digest(base) != R1_INPUT_SHA256:
+        raise ValueError('Workbook does not match the pinned synthetic input.')
+    try:
+        write_once(state / f'{R1}.claim.json', {'action': action, 'input_sha256': R1_INPUT_SHA256})
+    except FileExistsError:
+        raise ValueError('Qualification is already claimed; operator intervention is required.') from None
+    identity = activate()
+    if identity is not None:
+        if not isinstance(identity, QualificationIdentity) or not identity.is_valid():
+            raise ValueError('Incomplete instance identity; operator intervention is required.')
+        write_once(state / f'{R1}.owned.json', asdict(identity))
+    return identity
+
+
+def qualification_interrupt(state: Path, identity: QualificationIdentity | None,
+                            owns_live_instance: Callable[[QualificationIdentity], bool],
+                            interrupt: Callable[[QualificationIdentity], None]) -> None:
+    try:
+        claim = json.loads((state / f'{R1}.claim.json').read_bytes())
+        receipt = json.loads((state / f'{R1}.owned.json').read_bytes())
+        if (claim != {'action': 'interrupt', 'input_sha256': R1_INPUT_SHA256}
+                or not isinstance(identity, QualificationIdentity) or not identity.is_valid()
+                or type(receipt) is not dict or not QualificationIdentity(**receipt).is_valid()
+                or receipt != asdict(identity) or owns_live_instance(identity) is not True):
+            raise ValueError('Unconfirmed ownership.')
+        write_once(state / f'{R1}.interrupt.json', receipt)
+    except (OSError, TypeError, ValueError):
+        raise ValueError('Cannot authorize interruption; operator intervention is required.') from None
+    interrupt(identity)
+
+
+def qualification_run(state: Path, job: str, issue: int, inputs: VerifiedInput, noop: Path, edited: Path,
+                      desktop: Desktop, verify_noop: Callable[[Path], bool]) -> dict[str, Any]:
+    # Exercise orchestration with simulated adapters; this is not a native entry point.
+    if desktop.evidence_class != 'portable-simulation':
+        raise ValueError('Qualification orchestration is portable-only.')
+    if (any(path != path.resolve() or not path.is_relative_to(state.resolve()) or path == inputs.workbook.resolve()
+            for path in (noop, edited)) or noop.parent == edited.parent):
+        raise ValueError('Use separate staging directories for qualification copies.')
+    base = checked_job(state, job, issue, inputs, True).base
+
+    def validate_noop() -> None:
+        with noop.open('xb') as stream:
+            stream.write(base)
+        if verify_noop(noop) is not True:
+            raise ValueError('Qualification no-op did not pass; edit not started.')
+        write_once(state / f'{R1}.noop.json', {'job': job, 'input_sha256': digest(base)})
+
+    qualification_claim(state, base, 'no-op', validate_noop)
+    return start(state, job, issue, inputs, edited, desktop, single_writer=True)
 
 
 def workbook_bytes(path: Path) -> bytes:
@@ -148,89 +414,252 @@ def job_path(state: Path, job: str, phase: str = '') -> Path:
 
 def start(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
           desktop: Desktop, *, single_writer: bool) -> dict[str, Any]:
+    if desktop.evidence_class == 'native-desktop':
+        require_native_input(inputs.version)
+    return exclusively(state, job, lambda: start_attempt(state, job, issue, inputs, copy, desktop,
+                                                        single_writer=single_writer))
+
+
+T = TypeVar('T')
+
+
+def exclusively(state: Path, job: str, action: Callable[[], T]) -> T:
+    # This lock serializes live callers; its release never clears the durable write claim.
+    connection = sqlite3.connect(job_path(state, job, '.lock').with_suffix('.sqlite3'), timeout=0)
+    try:
+        try:
+            connection.execute('BEGIN IMMEDIATE')
+        except sqlite3.OperationalError as error:
+            if error.sqlite_errorcode == sqlite3.SQLITE_BUSY:
+                raise ValueError('Another operation is in progress for this job.') from None
+            raise
+        return action()
+    finally:
+        connection.close()
+
+
+def start_attempt(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
+                  desktop: Desktop, *, single_writer: bool) -> dict[str, Any]:
+    attempt_path = job_path(state, job, '.started')
+    if attempt_path.exists():
+        raise ValueError('This job already started; use recover or publish, not start.')
+    run = checked_job(state, job, issue, inputs, single_writer)
+    return run_attempt(state, job, inputs, copy, desktop, run, attempt_path)
+
+
+def check_sync(inputs: VerifiedInput) -> None:
+    if (inputs.sync_path is None) != (inputs.sync_sha256 is None):
+        raise ValueError('Provide both the approved synchronization point and its SHA-256.')
+    if inputs.sync_path is not None and digest(onboarding().read_bounded(
+            inputs.sync_path, onboarding().MAX_XML)) != inputs.sync_sha256:
+        raise ValueError('The approved synchronization point changed.')
+
+
+@dataclass(frozen=True)
+class JobRun:
+    plan: IntegrationPlan
+    merge: MergeReceipt
+    base: bytes
+
+
+def checked_job(state: Path, job: str, issue: int, inputs: VerifiedInput, single_writer: bool) -> JobRun:
+    inspection_hold = job_path(state, job, '.inspection-blocked')
+    if inspection_hold.exists():
+        raise ValueError('Desktop preflight has unresolved effects; operator intervention is required.')
     record = json.loads(job_path(state, job).read_bytes())
     plan = IntegrationPlan(**record['plan'])
     if type(issue) is not int or issue != plan.issue:
         raise ValueError('Start manually from the Issue assigned to this job.')
-    attempt_path = job_path(state, job, '.started')
-    if attempt_path.exists():
-        raise ValueError('This job already started; no restart or recovery is supported.')
-    inspection_hold = job_path(state, job, '.inspection-blocked')
-    if inspection_hold.exists():
-        raise ValueError('Desktop preflight has unresolved effects; operator intervention is required.')
     if single_writer is not True:
         raise ValueError('The controlled session must guarantee one writer.')
-    if not desktop.qualification:
-        raise ValueError('No matching desktop qualification.')
     base = workbook_bytes(inputs.workbook)
     if (inputs.source_sha != plan.source_sha or digest(inputs.proposal) != plan.proposal_sha256
             or inputs.version != plan.input_version or digest(base) != plan.input_sha256):
         raise ValueError('The input does not match its pinned identity.')
-    def check_sync() -> None:
-        if inputs.sync_path is not None and digest(onboarding().read_bounded(
-                inputs.sync_path, onboarding().MAX_XML)) != inputs.sync_sha256:
-            raise ValueError('The approved synchronization point changed.')
+    check_sync(inputs)
+    return JobRun(plan, MergeReceipt(**record['merge']), base)
 
-    check_sync()
+
+@dataclass(frozen=True)
+class Attempt:
+    attempt: str
+    copy: str
+    sync_sha256: str | None
+    formulas: dict[str, str]
+    wiring: tuple[str, ...]
+
+
+def run_attempt(state: Path, job: str, inputs: VerifiedInput, copy: Path, desktop: Desktop,
+                run: JobRun, attempt_path: Path) -> dict[str, Any]:
+    plan, base = run.plan, run.base
+    if desktop.evidence_class == 'native-desktop':
+        require_native_input(plan.input_version, plan.input_sha256)
+    if not desktop.qualification:
+        raise ValueError('No matching desktop qualification.')
+    copy = copy.absolute()
     if copy.resolve() == inputs.workbook.resolve() or copy.exists():
         raise ValueError('Use a separate, new workbook copy.')
+    inspection_hold = job_path(state, job, '.inspection-blocked')
     try:
         write_once(inspection_hold, {'phase': 'preflight'})
     except FileExistsError:
         raise ValueError('Desktop preflight is in progress or has unresolved effects.') from None
     if attempt_path.exists():
         inspection_hold.unlink()
-        raise ValueError('This job already started; no restart or recovery is supported.')
+        raise ValueError('This job already started; no second writer is allowed.')
     try:
         expected_formulas, expected_wiring = desktop.preflight(base, inputs.proposal)
-    except UnresolvedDesktop:
-        raise ValueError('Desktop preflight has unresolved effects; operator intervention is required.') from None
+    except UnresolvedDesktop as error:
+        detail = f' {error.__cause__}' if isinstance(error.__cause__, DesktopWorkerFailure) else ''
+        raise ValueError(f'Desktop preflight has unresolved effects; operator intervention is required.{detail}') from None
     except Exception:
         inspection_hold.unlink()
         raise
 
-    attempt = uuid4().hex
+    attempt = Attempt(uuid4().hex, str(copy), inputs.sync_sha256, expected_formulas, expected_wiring)
     try:
-        write_once(attempt_path, {'attempt': attempt})
+        write_once(attempt_path, asdict(attempt))
     except FileExistsError:
-        raise ValueError('This job already started; no restart or recovery is supported.') from None
+        raise ValueError('This job already started; no second writer is allowed.') from None
     inspection_hold.unlink()
     if workbook_bytes(inputs.workbook) != base:
         raise ValueError('The input changed before staging.')
-    check_sync()
+    check_sync(inputs)
     with copy.open('xb') as stream:
         stream.write(base)
     saved = desktop.save(copy, plan.input_sha256)
     if (saved.refresh, saved.macros, saved.links, saved.read_only) != (False, False, False, False):
         raise ValueError('Unexpected save effects.')
-    if not saved.session or saved.sha256 == plan.input_sha256 or digest(workbook_bytes(copy)) != saved.sha256:
+    result = workbook_bytes(copy)
+    if not saved.session or saved.sha256 == plan.input_sha256 or digest(result) != saved.sha256:
         raise ValueError('The save did not produce the reported changed copy.')
     # Passive checks must pass before opening the saved file, including refresh-on-open settings.
-    save_metadata = desktop.verify_package(base, inputs.proposal, copy)
-    reopened = desktop.reopen(copy, saved.sha256)
-    if (not reopened.session or reopened.session == saved.session
+    save_metadata = desktop.verify_package(base, result, copy.parent)
+    return verify_and_record(state, job, inputs, run, attempt, desktop, saved.sha256, saved.session, save_metadata,
+                             save_exit=saved.process_exit)
+
+
+def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_for: Callable[[Path], Desktop],
+            new_attempt: Callable[[], tuple[Path, Desktop]] | None, *, single_writer: bool) -> dict[str, Any]:
+    def recover_attempt() -> dict[str, Any]:
+        if job_path(state, job, '.verified').exists():
+            raise ValueError('The result is already verified; retry only publish.')
+        path = job_path(state, job, '.started')
+        if not path.exists():
+            raise ValueError('No started attempt to recover; use start.')
+        attempts = 1
+        while True:
+            row = json.loads(path.read_bytes())
+            if not re.fullmatch(r'[0-9a-f]{32}', row['attempt']) or 'copy' not in row:
+                raise ValueError('Attempt has no recovery evidence; operator intervention is required.')
+            path = job_path(state, job, f'.retry-{row["attempt"]}')
+            if not path.exists():
+                break
+            attempts += 1
+            if attempts > 3:
+                raise ValueError('Attempt limit exceeded; operator intervention is required.')
+        attempt = Attempt(**row)
+        copy = Path(attempt.copy)
+        desktop = desktop_for(copy)
+        if desktop.evidence_class == 'native-desktop':
+            require_native_input(inputs.version)
+            if new_attempt is not None:
+                raise ValueError('Native retry after an invalid save is not qualified.')
+        if inputs.workbook.resolve() == copy:
+            raise ValueError('Recovery requires the pinned base, not the interrupted copy.')
+        run = checked_job(state, job, issue, inputs, single_writer)
+        if desktop.evidence_class == 'native-desktop':
+            require_native_input(run.plan.input_version, run.plan.input_sha256)
+        if attempt.sync_sha256 != inputs.sync_sha256:
+            raise ValueError('The approved synchronization point differs from the started attempt.')
+        if not desktop.qualification:
+            raise ValueError('No matching desktop qualification.')
+        saved_session = desktop.confirm_stopped(copy)
+        if not saved_session:
+            raise ValueError('Cannot prove the prior Excel and worker processes stopped; operator intervention is required.')
+        if copy.resolve() != copy or copy.with_name('~$' + copy.name).exists():
+            raise ValueError('The prior copy is aliased or still locked; operator intervention is required.')
+        try:
+            result = workbook_bytes(copy)
+        except FileNotFoundError:
+            result = None
+        sha256 = digest(result) if result is not None else None
+        readback = job_path(state, job, f'.readback-{attempt.attempt}')
+        if readback.exists() and json.loads(readback.read_bytes()) != {'sha256': sha256}:
+            raise ValueError('The copy changed after an unresolved readback; operator intervention is required.')
+        if sha256 is not None and sha256 != run.plan.input_sha256:
+            assert result is not None
+            try:
+                save_metadata = desktop.verify_package(run.base, result, copy.parent)
+            except InvalidCopy:
+                pass
+            else:
+                return verify_and_record(state, job, inputs, run, attempt, desktop, sha256, saved_session,
+                                         save_metadata, recovered=True)
+        if readback.exists():
+            raise ValueError('A prior readback is unresolved; operator intervention is required before a new save.')
+        desktop.verify_retry_base(run.base)
+        try:
+            current = workbook_bytes(copy)
+        except FileNotFoundError:
+            current = None
+        if current != result or copy.resolve() != copy or copy.with_name('~$' + copy.name).exists():
+            raise ValueError('The copy changed after inspection; operator intervention is required.')
+        if new_attempt is None:
+            if desktop.evidence_class == 'native-desktop':
+                raise ValueError('No valid copy was left; native retry is not qualified. Keep the copy for operator review.')
+            raise ValueError('No valid copy was left; use an explicit retry to write a fresh copy from the same inputs.')
+        if attempts == 3:
+            raise ValueError('Attempt limit reached; operator intervention is required.')
+        retry_copy, retry_desktop = new_attempt()
+        if retry_desktop.evidence_class == 'native-desktop':
+            raise ValueError('Native retry after an invalid save is not qualified.')
+        if retry_copy.resolve() == copy.resolve():
+            raise ValueError('Retry requires a fresh copy, not the interrupted destination.')
+        return run_attempt(state, job, inputs, retry_copy, retry_desktop, run, path)
+
+    return exclusively(state, job, recover_attempt)
+
+
+def verify_and_record(state: Path, job: str, inputs: VerifiedInput, run: JobRun, attempt: Attempt,
+                      desktop: Desktop, sha256: str, saved_session: str, save_metadata: list[str], *,
+                      recovered: bool = False, save_exit: str | None = None) -> dict[str, Any]:
+    plan, merge = run.plan, run.merge
+    copy = Path(attempt.copy)
+    if digest(workbook_bytes(copy)) != sha256:
+        raise ValueError('The copy changed after its passive verification; operator intervention is required.')
+    readback = job_path(state, job, f'.readback-{attempt.attempt}')
+    if not readback.exists():
+        write_once(readback, {'sha256': sha256})
+    reopened = (desktop.recover_readback if recovered else desktop.reopen)(copy, sha256)
+    if (not reopened.session or reopened.session == saved_session
             or (reopened.refresh, reopened.macros, reopened.links, reopened.read_only) != (False, False, False, True)
-            or reopened.sha256 != saved.sha256 or digest(workbook_bytes(copy)) != saved.sha256
-            or reopened.formulas != expected_formulas or reopened.wiring != expected_wiring):
+            or reopened.sha256 != sha256 or digest(workbook_bytes(copy)) != sha256
+            or reopened.formulas != attempt.formulas or reopened.wiring != tuple(attempt.wiring)):
         raise ValueError('Independent readback did not match the approved M and original load wiring.')
-    if workbook_bytes(inputs.workbook) != base:
+    if workbook_bytes(inputs.workbook) != run.base:
         raise ValueError('The input changed during the integration.')
-    check_sync()
-    merge = MergeReceipt(**record['merge'])
+    check_sync(inputs)
     native = desktop.evidence_class == 'native-desktop'
     package_evidence = 'passive M, load wiring and adjacent parts comparison' if native else 'simulated'
     if save_metadata:
         package_evidence += '; changed Excel save metadata fields: ' + ', '.join(save_metadata)
     report = {**asdict(plan), 'repository': merge.repository, 'pr': merge.pr, 'merge_sha': merge.merge_sha,
-              'job': job, 'attempt': attempt, 'mode': 'synthetic', 'environment': desktop.environment,
+              'job': job, 'attempt': attempt.attempt, 'mode': 'synthetic', 'environment': desktop.environment,
               'evidence_class': desktop.evidence_class,
-              'qualification': desktop.qualification, 'output_version': f'pq-{attempt}',
-              'output_sha256': saved.sha256, 'verification': 'verified' if native else 'simulated',
+              'qualification': desktop.qualification,
+              'procedure_qualification': require_job_procedure() if native else 'portable simulation only',
+              'output_version': f'pq-{attempt.attempt}',
+              'output_sha256': sha256, 'verification': 'verified' if native else 'simulated',
               'acceptance': 'not-accepted',
-              'eligibility': 'passed before write' if native else 'simulated',
-              'save_evidence': 'copy save attestation and output SHA-256' if native else 'simulated',
+              'eligibility': ('pinned inputs and qualified procedure checked'
+                              if native else 'simulated; no native eligibility established'),
+              'save_evidence': ('recovered existing copy after confirmed process exit; no new save' if recovered else
+                                'copy save attestation and output SHA-256') if native else 'simulated',
               'package_evidence': package_evidence,
               'reopen_evidence': 'independent read-only desktop attestation and byte comparison' if native else 'simulated',
+              'save_process_exit': (save_exit or 'stopped; exit mode unverified') if native else 'simulated',
+              'readback_process_exit': reopened.process_exit if native else 'simulated',
               'sync_sha256': inputs.sync_sha256 or 'not applicable to this fixture',
               'load_destinations': '; '.join(reopened.wiring),
               'connection_queries': '; '.join(f'{load[2]} -> {query}' for load, query in
@@ -243,22 +672,41 @@ def start(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
     return report
 
 
-T = TypeVar('T')
-
-
 def publish(state: Path, job: str, send: Callable[[dict[str, Any]], T]) -> T:
     """Publication uses only the persisted, redacted result; it has no desktop dependency."""
     return send(json.loads(job_path(state, job, '.verified').read_bytes()))
 
 
-def command(*args: str, cwd: Path | None = None, data: bytes | None = None) -> bytes:
+def command(*args: str, cwd: Path | None = None, data: bytes | None = None, r1_diagnostics: bool = False,
+            desktop_diagnostics: bool = False) -> bytes:
     try:
         proc = subprocess.run(args, cwd=cwd, input=data, capture_output=True, timeout=180)
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as error:
+        if desktop_diagnostics:
+            raise DesktopWorkerFailure(desktop_failure(error.stderr or b'', 'timeout')) from None
         raise ValueError('A subprocess timed out; process exit and workbook effects are not established') from None
     if proc.returncode:
+        if r1_diagnostics:
+            codes = {f'R1_FAILURE={code}'.encode('ascii'): code for code in R1_FAILURE_CODES}
+            lines = proc.stderr.splitlines()
+            code = codes.get(lines[-1], 'unclassified') if lines else 'unclassified'
+            raise ValueError(f'R1 worker failed: {code} (exit {proc.returncode})')
+        if desktop_diagnostics:
+            raise DesktopWorkerFailure(desktop_failure(proc.stderr, f'exit {proc.returncode}'))
         raise ValueError(f'{Path(args[0]).name} failed; reconcile local inputs or external state before continuing.')
     return proc.stdout
+
+
+def desktop_failure(stderr: bytes, status: str) -> str:
+    stages = (b'check desktop runtime', b'start dedicated Excel', b'verify dedicated Excel process', b'attach Excel to timeout job',
+              b'configure Excel opening effects', b'open disposable copy', b'save disposable copy',
+              b'save returned', b'read saved formulas and load destination', b'close without saving again',
+              b'workbook close returned', b'quit dedicated Excel', b'Excel Quit returned',
+              b'released local Excel references', b'forced cleanup of the verified Excel process',
+              b'verified normal Excel process exit')
+    seen = dict.fromkeys(line for line in stderr.splitlines() if line in stages)
+    summary = ', '.join(line.decode('ascii') for line in seen) or 'no recognized stage'
+    return f'Desktop worker failed ({status}); observed stages: {summary}.'
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -326,8 +774,10 @@ class PilotDesktop:
     environment = f"Windows desktop / Excel {RUNTIME['excel']} / pywin32 {RUNTIME['pywin32']}"
     evidence_class = 'native-desktop'
 
-    def __init__(self, pilot: Any, work: Path, plan: IntegrationPlan, qualification: str):
+    def __init__(self, pilot: Any, work: Path, plan: IntegrationPlan, qualification: str, *,
+                 allow_forced_cleanup: bool = False):
         self.pilot = pilot
+        self.allow_forced_cleanup = allow_forced_cleanup
         self.work = work
         self.plan = plan
         self.qualification = qualification
@@ -414,8 +864,9 @@ class PilotDesktop:
                     != {'kind': self.pilot.M_SOURCE, 'queries': EXPECTED}):
             raise ValueError('Workbook or proposal is outside the qualified #52 synthetic worksheet-load profile.')
         try:
+            require_job_procedure()
             observed = json.loads(command(sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
-                                          'identity', '-', '', json.dumps(RUNTIME)))
+                                          'identity', '-', '', json.dumps(RUNTIME), desktop_diagnostics=True))
         except Exception as error:
             raise UnresolvedDesktop from error
         runtime = observed.get('runtime') if isinstance(observed, dict) else None
@@ -427,40 +878,99 @@ class PilotDesktop:
         return EXPECTED.copy(), WIRING
 
     def native(self, action: str, copy: Path, sha256: str) -> Observation:
+        require_job_procedure()
+        invocation = self.work / f'{action}-{uuid4().hex}.invoked'
+        write_once(invocation, job_invocation(action, copy, sha256, invocation))
         row = json.loads(command(sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
-                                 action, str(copy), sha256, json.dumps(RUNTIME)))
+                                  action, str(copy), sha256, json.dumps(RUNTIME), str(invocation),
+                                  *(['--allow-forced-cleanup'] if self.allow_forced_cleanup else []),
+                                  desktop_diagnostics=True))
+        if row.get('processExit') not in ('normal', 'forced-cleanup'):
+            raise ValueError('The worker did not report how the dedicated Excel process exited.')
         return Observation(row['session'], row['sha256'], row['refresh'], row['macros'], row['linksUpdated'],
-                           row.get('readOnly', False), row.get('queries'), tuple(row.get('wiring', ())))
+                           row.get('readOnly', False), row.get('queries'), tuple(row.get('wiring', ())),
+                           row['processExit'])
 
     def save(self, copy: Path, input_sha256: str) -> Observation:
+        require_job_procedure()
         approval = {'baseSha256': input_sha256, 'integration': asdict(self.plan)}
         approval['planSha256'] = digest(json.dumps(approval, sort_keys=True).encode())
         write_once(copy.with_name('plan.json'), {'planSha256': approval['planSha256']})
         write_once(self.work / 'report.json', {'phases': {'plan': {'plan': approval, 'approved': True,
-                                                                 'afterM': EDITED_M}}})
+                                                                  'afterM': EDITED_M}}})
         saved = self.native('save', copy, input_sha256)
-        report = self.work / 'report.json'
-        data = json.loads(report.read_bytes())
-        data['phases']['save'] = {'sha256': saved.sha256}
-        report.write_text(json.dumps(data), encoding='utf-8')
+        write_once(self.work / 'save.json', {'sha256': saved.sha256})
         return saved
 
     def reopen(self, copy: Path, saved_sha256: str) -> Observation:
         return self.native('reopen', copy, saved_sha256)
 
-    def verify_package(self, base: bytes, proposal: bytes, copy: Path) -> list[str]:
-        changes: list[str] = self.pilot.verify_query_copy(
-            base, self.pilot.checked_query_snapshot(base), workbook_bytes(copy), EXPECTED, copy.parent,
-            synthetic_pq_job_geometry=True,
-        )
+    def recover_readback(self, copy: Path, saved_sha256: str) -> Observation:
+        return self.native('recover-reopen', copy, saved_sha256)
+
+    def confirm_stopped(self, copy: Path) -> str | None:
+        invokes = list(self.work.glob('*.invoked'))
+        saves = [path for path in invokes if path.name.startswith('save-')]
+        if len(saves) != 1:
+            return None
+        receipts = [path.with_suffix('.process') for path in invokes]
+        saved_session = None
+        cleanup_digests = set()
+        host = import_module('win32api').GetComputerName()
+        try:
+            self.pilot.require_private(*invokes, *receipts)
+            for invocation, receipt in zip(invokes, receipts, strict=True):
+                request = json.loads(self.pilot.read_bounded(invocation, self.pilot.MAX_XML))
+                row = json.loads(self.pilot.read_bounded(receipt, self.pilot.MAX_XML))
+                action, sha256 = request['action'], request['sha256']
+                if (request != job_invocation(action, copy, sha256, invocation)
+                        or (action == 'save' and sha256 != self.plan.input_sha256)
+                        or row['request'] != request or row['host'] != host or not valid_process_identities(row)
+                        or not all(exited(*row[name]) is True for name in ('worker', 'excel'))):
+                    return None
+                if invocation == saves[0]:
+                    saved_session = row['session']
+                pending = invocation.with_suffix('.cleanup-start')
+                complete = invocation.with_suffix('.cleanup')
+                if pending.exists() or complete.exists():
+                    self.pilot.require_private(pending, complete)
+                    cleanup = json.loads(self.pilot.read_bounded(complete, self.pilot.MAX_XML))
+                    if (json.loads(self.pilot.read_bounded(pending, self.pilot.MAX_XML)) != {'request': request}
+                            or cleanup != {'request': request, 'sha256': cleanup['sha256']}
+                            or not re.fullmatch(r'[0-9a-f]{64}', cleanup['sha256'])):
+                        return None
+                    cleanup_digests.add(cleanup['sha256'])
+            self.pilot.require_private(copy, copy.with_name('plan.json'), self.work / 'report.json')
+            if cleanup_digests and cleanup_digests != {digest(workbook_bytes(copy))}:
+                return None
+        except (KeyError, TypeError, ValueError, OSError, self.pilot.Blocked):
+            return None
+        return saved_session
+
+    def verify_retry_base(self, base: bytes) -> None:
+        self.pilot.preserved_parts(base, None)
+
+    def verify_package(self, base: bytes, result: bytes, folder: Path) -> list[str]:
+        snapshot = self.pilot.checked_query_snapshot(base)
+        try:
+            changes: list[str] = self.pilot.verify_query_copy(
+                base, snapshot, result, EXPECTED, folder, synthetic_pq_job_geometry=True,
+            )
+        except self.pilot.QueryCopyMismatch as error:
+            raise InvalidCopy(str(error)) from None
         return changes
 
 
 def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_store: Path,
-                baseline: str, single_writer: bool) -> dict[str, Any]:
+                baseline: str, single_writer: bool, *, recovering: bool = False,
+                 retry_invalid: bool = False, allow_forced_cleanup: bool = False) -> dict[str, Any]:
+    require_job_procedure()
+    if retry_invalid:
+        raise ValueError('Native retry after an invalid save is not qualified.')
     if not single_writer or os.name != 'nt':
         raise ValueError('Requires a controlled, logged-in Windows session guaranteed to have one writer.')
     plan = IntegrationPlan(**json.loads(job_path(state, job).read_bytes())['plan'])
+    require_native_input(plan.input_version, plan.input_sha256)
     if not base.is_file() or not base.is_relative_to(repo) or base.suffix.lower() != '.xlsx':
         raise ValueError('Provide the pinned local synthetic XLSX in the project repository.')
     name = base.relative_to(repo).as_posix()
@@ -485,43 +995,96 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
                            sync_path, digest(sync_bytes))
     qualification = select_qualification(version('pywin32'))
     parent = Path(tempfile.gettempdir()).resolve() / 'kilo'
-    parent.mkdir(exist_ok=True)
-    work, _, store = pilot.create_pilot_workspace(parent)
-    candidate = store / 'candidates' / LABEL / 'workbook.xlsx'
-    candidate.parent.mkdir(parents=True)
-    report = start(state, job, issue, inputs, candidate, PilotDesktop(pilot, work, plan, qualification),
-                   single_writer=single_writer)
+    candidate: Path
+
+    def fresh() -> tuple[Path, Desktop]:
+        nonlocal candidate
+        parent.mkdir(exist_ok=True)
+        work, _, store = pilot.create_pilot_workspace(parent)
+        candidate = store / 'candidates' / LABEL / 'workbook.xlsx'
+        candidate.parent.mkdir(parents=True)
+        return candidate, PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
+
+    def previous(copy: Path) -> Desktop:
+        nonlocal candidate
+        if (not copy.is_relative_to(parent) or len(copy.relative_to(parent).parts) != 5
+                or not copy.relative_to(parent).parts[0].startswith('pq-pilot-')
+                or copy.relative_to(parent).parts[1:] != ('private', 'candidates', LABEL, 'workbook.xlsx')):
+            raise ValueError('The previous private attempt is unavailable here; operator intervention is required.')
+        candidate = copy
+        work = copy.parents[3]
+        pilot.require_private(work, copy.parent)
+        return PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
+
+    if recovering:
+        report = recover(state, job, issue, inputs, previous, None, single_writer=single_writer)
+    else:
+        copy, desktop = fresh()
+        report = start(state, job, issue, inputs, copy, desktop, single_writer=single_writer)
     print(f'Private verified copy ({report["output_version"]}): {candidate}', file=sys.stderr)
     return report
 
 
 def markdown(record: dict[str, Any]) -> str:
     path = TOOLS.parent / 'skills/in-progress/setup-excel-repo/pq-integration-evidence.md'
-    return Template(path.read_text(encoding='utf-8')).substitute(
-        **record, **record['checks'], claim_limit='Single synthetic #52 worksheet-load profile only.')
+    template = path.read_text(encoding='utf-8')
+    if 'procedure_qualification' not in record:
+        # Publication retries for persisted #123 reports should reproduce their original Markdown.
+        template = template.replace('| Baseline profile reference |', '| Matching qualification |').replace(
+            '| Procedure qualification (separate from this attempt\'s verification) | $procedure_qualification |\n', '')
+    if 'save_process_exit' not in record:
+        template = template.replace('| Excel process after save | $save_process_exit |\n', '').replace(
+            '| Excel process after readback | $readback_process_exit |\n', '')
+    return Template(template).substitute(**record, **record['checks'],
+                                         claim_limit='Single synthetic #52 worksheet-load profile only.')
+
+
+def canonical_job_store() -> Path:
+    if os.name != 'nt':
+        raise ValueError('The canonical job store requires Windows.')
+    # Ask Windows for Local AppData rather than trusting a session's environment.
+    local = ctypes.create_unicode_buffer(260)
+    shell = ctypes.WinDLL('shell32', use_last_error=True)
+    if shell.SHGetFolderPathW(None, 28, None, 0, local) != 0:  # CSIDL_LOCAL_APPDATA
+        raise ValueError('Windows could not locate the canonical job store.')
+    store = Path(local.value) / 'ciahciach' / 'pq-integration-jobs'
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    if not store.is_absolute() or kernel.GetDriveTypeW(store.anchor) != 3 or store.resolve() != store:
+        raise ValueError('The canonical job store must be on a fixed local drive without path aliases.')
+    return store
 
 
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument('--state', type=Path, required=True, help='Existing trusted, private job directory outside Git.')
+    cli.add_argument('--state', type=Path, required=True,
+                     help='Existing private job store. Only the canonical Windows store can admit or execute jobs.')
     commands = cli.add_subparsers(dest='action', required=True)
     incoming = commands.add_parser('intake')
     incoming.add_argument('--repo', type=Path, required=True)
     incoming.add_argument('--repository', required=True)
     incoming.add_argument('--pr', type=int, help='Reconcile a PR explicitly; otherwise read a closed-PR event on stdin.')
     incoming.add_argument('--authorized-merger', action='append', required=True)
-    manual = commands.add_parser('start')
-    manual.add_argument('--job', required=True)
-    manual.add_argument('--issue', type=int, required=True)
-    manual.add_argument('--repo', type=Path, required=True)
-    manual.add_argument('--input', type=Path, required=True)
-    manual.add_argument('--sync-store', type=Path, required=True, help='Private store of approved onboarding state.')
-    manual.add_argument('--baseline', required=True, help='Reviewed Power Query export relative to the project root.')
-    manual.add_argument('--controlled-one-writer', action='store_true')
+    for action in ('start', 'recover'):
+        manual = commands.add_parser(action)
+        manual.add_argument('--job', required=True)
+        manual.add_argument('--issue', type=int, required=True)
+        manual.add_argument('--repo', type=Path, required=True)
+        manual.add_argument('--input', type=Path, required=True)
+        manual.add_argument('--sync-store', type=Path, required=True, help='Private store of approved onboarding state.')
+        manual.add_argument('--baseline', required=True, help='Reviewed Power Query export relative to the project root.')
+        manual.add_argument('--controlled-one-writer', action='store_true')
+        if action == 'recover':
+            manual.add_argument('--retry-invalid', action='store_true', help='Reserved; native retry writes are not qualified.')
+        manual.add_argument('--allow-forced-cleanup', action='store_true',
+                            help='Confirm the project and task authorize terminating only the verified owned Excel process.')
     evidence = commands.add_parser('publish', help='Emit the persisted Markdown only; never open or save a workbook.')
     evidence.add_argument('--job', required=True)
     args = cli.parse_args()
     try:
+        if args.action in ('start', 'recover'):
+            require_job_procedure()
+        if args.action != 'publish' and args.state != canonical_job_store():
+            raise ValueError('Use the canonical job store in Windows Local AppData.')
         state = args.state.resolve(strict=True)
         pilot = onboarding()
         pilot.storage_path(TOOLS.parent, state)
@@ -543,7 +1106,9 @@ def main() -> None:
             print(intake(state, repo, args.repository, pr, set(args.authorized_merger)) or 'no integration job')
         else:
             record = run_desktop(state, args.job, args.issue, repo, args.input.resolve(strict=True),
-                                 args.sync_store.resolve(strict=True), args.baseline, args.controlled_one_writer)
+                                 args.sync_store.resolve(strict=True), args.baseline, args.controlled_one_writer,
+                                 recovering=args.action == 'recover', retry_invalid=getattr(args, 'retry_invalid', False),
+                                 allow_forced_cleanup=args.allow_forced_cleanup)
             print(markdown(record), end='')
     except Exception as error:
         if type(error) is ValueError:
