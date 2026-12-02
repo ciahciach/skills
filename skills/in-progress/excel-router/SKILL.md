@@ -59,6 +59,8 @@ Visibility is an execution setting, not a different interface or a grant to auto
 
 Before Excel opens, apply [runtime and persistence controls](runtime.md) and the chosen recipe. The shared controls take precedence over recipe examples. In particular, in-session readback cannot replace independent reopen/readback of the saved copy. Exclude a method that cannot demonstrate the required controls. A selection or an instruction-only evaluation is not an execution result.
 
+If preservation checks find changes in workbook window geometry or VBA identifier case, apply the [save-difference checks](runtime.md#verify-save-differences) before proceeding. An observed change neither widens the scope nor qualifies a method on its own.
+
 ## Report the decision once
 
 Emit the full line as the first progress entry after deciding, exactly once in the session, before any recipe load or operation execution. Identity, scope and authorization checks can come first. Never put the full line in the final response or repeat it on a later result.

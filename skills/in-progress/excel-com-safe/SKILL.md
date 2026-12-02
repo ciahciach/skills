@@ -27,6 +27,8 @@ Stosuj po wyborze bezpośredniej ścieżki COM (`win32com.client`), nie jako aut
 Dla kwalifikacji jednej zwykłej formuły na syntetycznym XLSX użyj `py -3.14 -B -X utf8 scripts/qualify-excel-com.py` z rewizji zawierającej runner wskazany w [#40](https://github.com/ciahciach/skills/issues/40). Nie podawaj własnego pliku. Runner rozdziela no-op, dry-run, zapis i niezależny odczyt. Wynik tego testu nie potwierdza obsługi UserForm ani zgody na zapis pliku użytkownika.
 
 ## Syntetyczna próba natywnego UserForm
+
+Przy porównaniu zapisanych kopii stosuj [regułę zachowania projektu VBA](../excel-router/runtime.md): `ProjectId` może się zmienić i nie wpływa na zaliczenie, także poza próbami syntetycznymi. Nadal sprawdzaj rzeczywiste referencje i zależności.
 Sprawdzony zestaw: desktop Excel `16.0.20527.20194` (build `20527`) i pywin32 `312`. Użyj COM tylko po akceptacji tej ścieżki. W dedykowanej instancji `DispatchEx` utwórz nowy syntetyczny skoroszyt przez `Workbooks.Add(-4167)` (`xlWBATWorksheet`, bez szablonu użytkownika). Bez pliku docelowego, produkcyjnych powiązań, zmian Trust Center, rejestru ani trwałych zmian zabezpieczeń. Jeśli konfiguracja blokuje dostęp do `VBProject` lub wykonanie VBA, zgłoś blokadę zamiast ją obchodzić.
 
 1. **Utwórz i zapisz.** Dodaj `wb.VBProject.VBComponents.Add(3)` (`vbext_ct_MSForm`). Ustaw wymiary przez właściwości komponentu VBIDE, nie przez `Designer.Width` / `Designer.Height`:

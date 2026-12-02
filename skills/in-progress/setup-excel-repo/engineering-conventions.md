@@ -19,7 +19,7 @@ For a new `docs/agents/triage-labels.md`, document the five roles and their mapp
 
 ## Domain Seed
 
-Use the [shared glossary procedure](../../engineering/setup-matt-pocock-skills/shared-glossary-setup.md) for the glossary portion, including discovery and separate approval. Do not apply the rest of Matt's setup.
+Use the [shared glossary procedure](references/shared-glossary-setup.md) for the glossary portion, including discovery and separate approval. Do not apply the rest of Matt's setup.
 
 For a new single-context repo without an existing wiki, write `docs/agents/domain.md` with these rules:
 

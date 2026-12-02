@@ -1,0 +1,19 @@
+set -- ':(glob)skills/**/SKILL.md' .claude-plugin/plugin.json \
+  .claude-plugin/marketplace.json package.json package-lock.json \
+  skills/engineering/setup-matt-pocock-skills \
+  skills/in-progress/setup-excel-repo/check-references.mjs \
+  skills/in-progress/setup-excel-repo/engineering-conventions.md \
+  skills/in-progress/setup-excel-repo/references \
+  scripts/check-frontmatter.mjs scripts/sync-plugin-version.mjs scripts/sync-excel-setup-references.mjs
+
+git diff --cached --quiet -- "$@" && exit 0
+test "$?" -eq 1 || exit 1
+
+# check-skills reads the working tree, so reject inputs that differ from the index.
+untracked=$(git ls-files --others -- "$@") || exit 1
+if ! git diff --quiet -- "$@" || test -n "$untracked"; then
+  printf '%s\n' 'check-skills: stage or set aside unstaged skill and packaging changes before committing.' >&2
+  exit 1
+fi
+
+npm run check-skills

@@ -114,6 +114,16 @@ npx skills@latest update <name>
 
 </canonical-block>
 
+The fork's standalone Excel beta is not shipped in the plugin. Install it separately:
+
+<canonical-block name="standalone-excel-setup">
+
+```bash
+npx skills@latest add ciahciach/skills --skill setup-excel-repo
+```
+
+</canonical-block>
+
 `skills@latest` is the pinned spelling everywhere.
 
 ## The two routes are exclusive

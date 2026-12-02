@@ -176,6 +176,12 @@ Pełna kopia binarki ze zmianą z issue i wymaganymi dowodami jej weryfikacji. N
 **Zaakceptowana kopia**:
 Kopia przyjęta przez uprawnionego **odbierającego**, człowieka lub agenta, na podstawie dowodów spełnienia kryteriów odbioru. Akceptacja nie jest podmianą pliku bazowego, publikacją ani przyznaniem wyłącznego zapisu.
 
+**Wydanie skoroszytu**:
+Konkretny gotowy plik lub zestaw plików przeznaczony dla odbiorców. Wydanie może być gotowe, choć nie dotarło jeszcze do odbiorców.
+
+**Publikacja wydania skoroszytu**:
+Dostarczenie określonego **wydania skoroszytu** do wyznaczonego miejsca, z którego korzystają odbiorcy. Nie jest tym samym co odbiór kopii ani merge w Git.
+
 **Kontrolowany import**:
 Zastosowanie uzgodnionych zmian na osobnej kopii skoroszytu, z udokumentowaną weryfikacją zarówno zmian, jak i elementów, które mają pozostać bez zmian. **Dry-run**, zapis, **ponowny odczyt** i akceptacja są osobnymi etapami.
 

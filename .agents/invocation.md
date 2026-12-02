@@ -17,7 +17,7 @@ Dependencies are expressed as an explicit instruction to **call the Skill tool**
 
 This is about **operative** instructions: a skill's own steps telling the agent to go run another skill right now. Router prose that just names skills for a human to pick from (`ask-matt`, bucket `README.md`s) isn't invoking anything, so it keeps `/skill`-style names as plain labels.
 
-The two repo setup commands share plain Excel and glossary references without invoking each other. Keep those references in the shipped Matt setup bundle; the unshipped standalone Excel beta reads them from the same source checkout. This exception is for the setup reference files only, not cross-links to another `SKILL.md` or assumptions that another command is installed or callable.
+The two repo setup commands share plain Excel and glossary references without invoking each other. Keep the canonical references in the shipped Matt setup bundle and generate the standalone Excel beta's local copies with `npm run sync-excel-setup-references`. The beta is not shipped in the Claude Code plugin. This exception is for the setup reference files only, not cross-links to another `SKILL.md` or assumptions that another command is installed or callable.
 
 The Skill tool takes one skill per call. A step that needs two skills is two calls, not one call with two names: say so (`Call the Skill tool twice, for "grilling" and "domain-modeling"`), not "call it with X and Y," which reads as a single call taking both.
 

@@ -14,7 +14,9 @@ You invoke this by typing `/setup-matt-pocock-skills`; the [agent](https://www.a
 - Rerun it explicitly to review updates to the shared glossary. The skill reads the existing glossary and proposes only targeted changes.
 
 - Opt in to Excel versioning to include the scaffold and the Excel section of `CODING_STANDARDS.md` in the same proposal, even before the first workbook. Opt-in selects the scope; applying the exact diff still requires approval. No workbook is created or registered.
-- Use the standalone `/setup-excel-repo` beta from the source checkout or a link to it if you want only Excel setup and the missing engineering minimum. Both keep existing repo conventions and use the same glossary and Excel standard.
+- Use the [standalone `/setup-excel-repo` beta](https://github.com/ciahciach/skills/tree/main/skills/in-progress#standalone-excel-setup) if you want only Excel setup and the missing engineering minimum. It installs on its own. Both keep existing repo conventions and use the same glossary and Excel standard.
+
+For native UserForms, the [Excel contract](../../skills/engineering/setup-matt-pocock-skills/repo-contract.md#selected-native-userform) separates the A/B/C comparison from application to a target XLSM copy. The artifact check does not select a layout, qualify your Excel runtime or authorize a save. The linked #33 evidence is for the selected variant B on a synthetic copy, not for other workbooks.
 
 ## Prerequisites
 
@@ -90,6 +92,14 @@ The proposal targets the file your [harness](https://www.aihero.dev/ai-coding-di
 
 - If your tracker already uses the canonical names, the mapping is an identity table and there is nothing to configure. That is the intended common case, not a missing step.
 - This skill does not create [wayfinder](https://aihero.dev/skills-wayfinder)'s `wayfinder:map` and `wayfinder:<type>` labels either, and `gh issue create --label <missing>` fails instead of creating the label. Create them by hand before the first wayfinder run on a GitHub repo.
+
+**Does a return from Excel's `Quit` mean the phase finished?**
+
+No. For a dedicated direct COM instance, the workflow records the return from `Quit`, the end of the COM apartment and the actual process exit separately. Authorized emergency termination applies only to the verified instance started for that phase and is never reported as normal exit. For the native UserForm case in [#33](https://github.com/ciahciach/skills/issues/33), a process-exit timeout alone does not invalidate a confirmed operation after verified cleanup and an integrity recheck. An uncertain save or workbook close still blocks progression.
+
+**Does a changed VBA `ProjectId` block acceptance?**
+
+No. Excel may change this identifier on synthetic and real workbook copies, including saves without an intended edit. It does not need to be checked or approved separately. The [Excel preservation rules](../../skills/engineering/setup-matt-pocock-skills/repo-contract.md#managed-scope) still require checking actual references and workbook behavior.
 
 **Can I configure the other skills' behaviour here ([grilling](https://www.aihero.dev/ai-coding-dictionary/grilling) cadence, question format, tone)?**
 
