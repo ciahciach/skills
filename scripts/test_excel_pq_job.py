@@ -1,5 +1,6 @@
 import json
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import asdict
 from io import BytesIO, StringIO, TextIOWrapper
 import multiprocessing
 import os
@@ -85,6 +86,113 @@ def compete_in_checkout(checkout, state, job, inputs, result):
 
 
 class IntegrationJobTest(unittest.TestCase):
+    def test_handoff_requires_publication_on_main_and_the_exact_ignored_local_copy(self):
+        with TemporaryDirectory() as directory:
+            repo = Path(directory).resolve()
+            state = repo / 'state'
+            state.mkdir()
+
+            def git(*args):
+                return workflow.git(repo, *args).decode().strip()
+
+            def commit(message):
+                git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                    '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-m', message)
+                return git('rev-parse', 'HEAD')
+
+            git('init', '--initial-branch=main')
+            (repo / '.gitignore').write_text('*.xlsx\n', encoding='utf-8')
+            git('add', '.gitignore')
+            source = commit('Prepare base')
+            a_merge = commit('Authorize A')
+            a_job = register(state, MergeReceipt('owner/repo', 12, a_merge, 'maintainer', 'main'),
+                             PLAN, {'maintainer'})
+            assert a_job is not None
+            output = b'fixture output A'
+            version = 'pq-' + '1' * 32
+            local = repo / 'a.xlsx'
+            report = {**asdict(PLAN), 'job': a_job, 'repository': 'owner/repo', 'pr': 12,
+                      'merge_sha': a_merge, 'output_version': version, 'output_sha256': digest(output),
+                      'mode': 'synthetic', 'evidence_class': 'native-desktop', 'verification': 'verified',
+                      'acceptance': 'not-accepted', 'attempt': '1' * 32, 'sync_sha256': '5' * 64,
+                      'checks': {'copy_only': True, 'independent_readback': True, 'm_matches': True,
+                                 'load_wiring_preserved': True, 'base_unchanged': True, 'refresh': False,
+                                 'macros': False, 'links_updated': False},
+                      **dict.fromkeys(('environment', 'qualification', 'procedure_qualification', 'eligibility',
+                                       'save_evidence', 'reopen_evidence', 'package_evidence', 'save_process_exit',
+                                       'readback_process_exit', 'load_destinations', 'connection_queries',
+                                       'data_model_present'), 'test fixture, not a desktop run')}
+            report['verified_markdown'] = markdown(report)
+            (state / f'{a_job}.verified.json').write_text(json.dumps(report), encoding='utf-8')
+            early_merge = commit('Authorize B before proof')
+            early_plan = IntegrationPlan(59, a_merge, '2' * 64, version, digest(output), predecessor_job=a_job)
+            early_job = register(state, MergeReceipt('owner/repo', 14, early_merge, 'maintainer', 'main'),
+                                 early_plan, {'maintainer'})
+            assert early_job is not None
+            proof = repo / 'excel/integration-evidence' / f'{a_job}.md'
+            proof.parent.mkdir(parents=True)
+            proof.write_text(publish(state, a_job, markdown), encoding='utf-8')
+            git('add', proof.relative_to(repo).as_posix())
+            publication = commit('Publish evidence A')
+            marker = repo / workflow.MANIFEST.format(pr=13)
+            marker.parent.mkdir()
+            proposal = repo / workflow.PROPOSAL
+            proposal.write_bytes(b'reviewed proposal B')
+            git('add', workflow.PROPOSAL)
+            b_source = commit('Land proposal B')
+            b_plan = IntegrationPlan(58, b_source, digest(proposal.read_bytes()), version, digest(output),
+                                     predecessor_job=a_job)
+            marker.write_text(json.dumps(asdict(b_plan)), encoding='utf-8')
+            git('add', marker.relative_to(repo).as_posix())
+            b_merge = commit('Authorize B')
+            actual = workflow.command
+            remote_main = source
+
+            def transport(*args, **kwargs):
+                if args[:2] == ('gh', 'pr'):
+                    return json.dumps({'number': 13, 'state': 'MERGED', 'baseRefName': 'main',
+                                       'mergeCommit': {'oid': b_merge},
+                                       'mergedBy': {'login': 'maintainer', 'is_bot': False}}).encode()
+                if args[:3] == ('gh', 'api', '--paginate'):
+                    return json.dumps([[{'filename': workflow.MANIFEST.format(pr=13), 'status': 'added'}]]).encode()
+                if args[:2] == ('gh', 'api'):
+                    return remote_main.encode()
+                return actual(*args, **kwargs)
+
+            with patch.object(workflow, 'command', side_effect=transport):
+                b_job = intake(state, repo, 'owner/repo', 13, {'maintainer'})
+                assert b_job is not None
+                with self.assertRaisesRegex(ValueError, 'main'):
+                    workflow.check_handoff(state, b_job, 58, repo, local)
+                remote_main = b_merge
+                with self.assertRaisesRegex(ValueError, 'before the dedicated B merge'):
+                    workflow.check_handoff(state, early_job, 59, repo, local)
+                with self.assertRaisesRegex(ValueError, 'missing'):
+                    workflow.check_handoff(state, b_job, 58, repo, local)
+                local.write_bytes(b'wrong output')
+                with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                    workflow.check_handoff(state, b_job, 58, repo, local)
+                local.write_bytes(output)
+                self.assertEqual(workflow.check_handoff(state, b_job, 58, repo, local), (version, digest(output)))
+                desktop = FixtureDesktop()
+                destination = repo / 'b.xlsx'
+                inputs = VerifiedInput(b_source, proposal.read_bytes(), version, local)
+                with self.assertRaisesRegex(ValueError, 'not qualified'):
+                    start(state, b_job, 58, inputs, destination, desktop, single_writer=True)
+                self.assertEqual(desktop.saves, 0)
+                self.assertFalse(destination.exists())
+                self.assertFalse((state / f'{b_job}.started.json').exists())
+
+                proof.write_text('different report\n', encoding='utf-8')
+                git('add', proof.relative_to(repo).as_posix())
+                remote_main = commit('Replace proof on main')
+                with self.assertRaisesRegex(ValueError, 'differs'):
+                    workflow.check_handoff(state, b_job, 58, repo, local)
+                remote_main = b_merge
+                git('add', '-f', local.name)
+                with self.assertRaisesRegex(ValueError, 'ignored and untracked'):
+                    workflow.check_handoff(state, b_job, 58, repo, local)
+
     def test_diagnostic_trial_cannot_enter_edit_or_recovery(self):
         work = Path(native.tempfile.gettempdir()).resolve() / 'kilo' / ('pq-pilot-' + '0' * 32)
         copy = work / 'private' / 'candidates' / native.LABEL / 'workbook.xlsx'
@@ -1343,7 +1451,8 @@ class IntegrationJobTest(unittest.TestCase):
             self.assertIn('not-accepted', rendered)
             self.assertIn('portable-simulation', rendered)
             self.assertIn('portable simulation only', rendered)
-            legacy = {key: value for key, value in report.items() if key != 'procedure_qualification'}
+            legacy = {key: value for key, value in report.items()
+                      if key not in {'procedure_qualification', 'verified_markdown'}}
             self.assertIn('| Matching qualification | fixture-only |', markdown(legacy))
             self.assertNotIn('Procedure qualification', markdown(legacy))
             self.assertIn('changed Excel save metadata fields: workbookView.xWindow', rendered)
