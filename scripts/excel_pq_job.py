@@ -25,8 +25,9 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from excel_pq_desktop import (BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M, R1, R1_CODE,
-                              R1_FAILURE_CODES, R1_INPUT_SHA256, R1_NOOP_D01, exited, job_invocation, r1_paths,
-                              r1_save_evidence, r1_trial_scope, require_job_procedure, valid_process_identities)
+                              R1_FAILURE_CODES, R1_INPUT_SHA256, R1_NOOP_D01, R1Failure, exited, job_invocation, r1_paths,
+                              r1_read_receipt, r1_save_evidence, r1_trial_scope, require_job_procedure,
+                              valid_process_identities)
 
 
 TOOLS = Path(__file__).resolve().parent
@@ -36,6 +37,7 @@ ROUTER_BLOB = '1f01a9e7c1654ad61b67b0ce2691a74ded5d7546'
 MANIFEST = 'excel/integration-jobs/{pr}.json'
 PROPOSAL = 'excel/power-query.json'
 MAX_PACKAGE = 64 * 1024 * 1024
+WORKER_TIMEOUT = 180
 QUALIFICATION = 'https://github.com/ciahciach/skills/pull/58'
 NATIVE_RETRY_QUALIFICATION: str | None = 'https://github.com/ciahciach/skills/issues/125#issuecomment-7353270108'
 RUNTIME = {'excel': '16.0 build 20527.0', 'pywin32': '312'}
@@ -226,10 +228,19 @@ def r1_phase(work: Path, action: str, copy: Path, expected_sha: str, *, repo: Pa
     contract = {'parent_pid': os.getpid(), 'repo': str(repo), 'revision': revision, 'phase': action, 'trial': trial,
                 'path': str(copy), 'sha256': expected_sha, 'invocation': str(invocation),
                 'manifest_sha256': manifest_sha}
-    response = command(sys.executable, '-I', '-B', '-X', 'utf8', str(worker), 'qualify-r1',
-                       str(copy), expected_sha, data=json.dumps(contract).encode('utf-8'), r1_diagnostics=True)
+    try:
+        response = command(sys.executable, '-I', '-B', '-X', 'utf8', str(worker), 'qualify-r1',
+                           str(copy), expected_sha, data=json.dumps(contract).encode('utf-8'), r1_diagnostics=True,
+                           private_log=invocation.with_suffix('.log'))
+    except DesktopWorkerFailure as error:
+        if action in ('noop', 'save'):
+            try:
+                r1_evidence(pilot, work, manifest_sha, action=action)
+            except R1Failure as evidence:
+                raise ValueError(f'{error}; qualification evidence: {evidence}.') from None
+        raise
     # Only a clean child exit reaches this point. A save response is not recovery evidence.
-    return {} if action == 'save' else json.loads(response)
+    return {} if action == 'save' else worker_record(response, 'R1 phase response could not be read.')
 
 
 def r1_verify_noop(work: Path, copy: Path, launch: Callable[[Path, str, Path, str], dict[str, Any]]) -> None:
@@ -256,6 +267,12 @@ def r1_verify_noop(work: Path, copy: Path, launch: Callable[[Path, str, Path, st
                                           'input_sha256': R1_INPUT_SHA256, 'sha256': sha256})
 
 
+def r1_evidence(pilot: Any, work: Path, manifest_sha: str, *, action: str = 'save') -> tuple[str, str]:
+    return r1_save_evidence(work, manifest_sha, lambda path: r1_read_receipt(path, pilot.require_private),
+                            lambda: import_module('win32api').GetComputerName(),
+                            lambda pid, birth: exited(pid, birth, classify_read_error=True), action=action)
+
+
 def r1_recover_saved(work: Path, copy: Path, launch: Callable[[Path, str, Path, str], dict[str, Any]]) -> dict[str, Any]:
     base_path = work / 'fixture' / 'base.xlsx'
     manifest = work / 'qualification-input.json'
@@ -265,13 +282,10 @@ def r1_recover_saved(work: Path, copy: Path, launch: Callable[[Path, str, Path, 
     pilot = onboarding()
     pilot.require_private(work, copy.parent, copy, base_path.parent, base_path, manifest)
 
-    def receipt(path: Path) -> Any:
-        pilot.require_private(path)
-        return json.loads(path.read_bytes())
-
     try:
-        sha256, session = r1_save_evidence(work, digest(manifest.read_bytes()), receipt,
-                                           lambda: import_module('win32api').GetComputerName(), exited)
+        sha256, session = r1_evidence(pilot, work, digest(manifest.read_bytes()))
+    except R1Failure as error:
+        raise ValueError(f'Qualification result is unresolved ({error}); operator intervention is required.') from None
     except (KeyError, OSError, TypeError, ValueError, pilot.Blocked):
         raise ValueError('Qualification result is unresolved; operator intervention is required.') from None
     base = workbook_bytes(base_path)
@@ -577,7 +591,8 @@ def recover(state: Path, job: str, issue: int, inputs: VerifiedInput, desktop_fo
             raise ValueError('No matching desktop qualification.')
         saved_session = desktop.confirm_stopped(copy)
         if not saved_session:
-            raise ValueError('Cannot prove the prior Excel and worker processes stopped; operator intervention is required.')
+            raise ValueError('Cannot prove the prior Excel and worker processes stopped: process identity or exit '
+                             'evidence is missing, unreadable or unconfirmed; operator intervention is required.')
         if copy.resolve() != copy or copy.with_name('~$' + copy.name).exists():
             raise ValueError('The prior copy is aliased or still locked; operator intervention is required.')
         try:
@@ -681,35 +696,89 @@ def publish(state: Path, job: str, send: Callable[[dict[str, Any]], T]) -> T:
 
 
 def command(*args: str, cwd: Path | None = None, data: bytes | None = None, r1_diagnostics: bool = False,
-            desktop_diagnostics: bool = False) -> bytes:
+            desktop_diagnostics: bool = False, private_log: Path | None = None, start_only: bool = False) -> bytes:
+    def diagnostics(stderr: bytes | None) -> bytes:
+        if private_log is None:
+            return stderr or b''
+        try:
+            with private_log.open('rb') as stream:
+                if stream.seek(0, os.SEEK_END) <= 65536:
+                    stream.seek(0)
+                    return stream.read(65536)
+                stream.seek(0)
+                head = stream.read(32768).rpartition(b'\n')[0]
+                stream.seek(-32768, os.SEEK_END)
+                return head + b'\n' + stream.read(32768).partition(b'\n')[2]
+        except OSError:
+            return b''
+
     try:
-        proc = subprocess.run(args, cwd=cwd, input=data, capture_output=True, timeout=180)
+        if private_log is None:
+            proc = subprocess.run(args, cwd=cwd, input=data, capture_output=True, timeout=WORKER_TIMEOUT)
+        else:
+            # The child writes directly to private storage, never to a live log viewer.
+            with private_log.open('xb', buffering=0) as log:
+                proc = subprocess.run(args, cwd=cwd, input=data, stdout=subprocess.PIPE, stderr=log,
+                                      timeout=WORKER_TIMEOUT)
     except subprocess.TimeoutExpired as error:
         if desktop_diagnostics:
-            raise DesktopWorkerFailure(desktop_failure(error.stderr or b'', 'timeout')) from None
+            raise DesktopWorkerFailure(desktop_failure(diagnostics(error.stderr), 'timeout', start_only)) from None
+        if r1_diagnostics:
+            raise DesktopWorkerFailure('R1 worker timed out; worker exit and workbook effects are not established') from None
         raise ValueError('A subprocess timed out; process exit and workbook effects are not established') from None
+    except OSError:
+        if desktop_diagnostics:
+            raise DesktopWorkerFailure(desktop_failure(b'', 'launch or log failure', start_only)) from None
+        if r1_diagnostics:
+            raise DesktopWorkerFailure('R1 worker launch or private log failed') from None
+        raise
     if proc.returncode:
         if r1_diagnostics:
             codes = {f'R1_FAILURE={code}'.encode('ascii'): code for code in R1_FAILURE_CODES}
-            lines = proc.stderr.splitlines()
+            lines = diagnostics(proc.stderr).splitlines()
             code = codes.get(lines[-1], 'unclassified') if lines else 'unclassified'
-            raise ValueError(f'R1 worker failed: {code} (exit {proc.returncode})')
+            raise DesktopWorkerFailure(f'R1 worker failed: {code} (exit {proc.returncode})')
         if desktop_diagnostics:
-            raise DesktopWorkerFailure(desktop_failure(proc.stderr, f'exit {proc.returncode}'))
+            raise DesktopWorkerFailure(desktop_failure(diagnostics(proc.stderr), f'exit {proc.returncode}', start_only))
         raise ValueError(f'{Path(args[0]).name} failed; reconcile local inputs or external state before continuing.')
     return proc.stdout
 
 
-def desktop_failure(stderr: bytes, status: str) -> str:
+def worker_record(stdout: bytes, failure: str) -> dict[str, Any]:
+    try:
+        row = json.loads(stdout)
+    except (UnicodeError, ValueError, RecursionError):
+        raise DesktopWorkerFailure(failure) from None
+    if not isinstance(row, dict):
+        raise DesktopWorkerFailure(failure)
+    return row
+
+
+def desktop_failure(stderr: bytes, status: str, start_only: bool = False) -> str:
     stages = (b'check desktop runtime', b'start dedicated Excel', b'verify dedicated Excel process', b'attach Excel to timeout job',
-              b'configure Excel opening effects', b'open disposable copy', b'save disposable copy',
+              b'configure Excel opening effects', b'read start-only runtime state', b'start-only runtime state read',
+              b'start-only runtime matched policy', b'start-only runtime rejected by policy',
+              b'open disposable copy', b'save disposable copy',
               b'save returned', b'read saved formulas and load destination', b'close without saving again',
               b'workbook close returned', b'quit dedicated Excel', b'Excel Quit returned',
               b'released local Excel references', b'forced cleanup of the verified Excel process',
               b'verified normal Excel process exit')
     seen = dict.fromkeys(line for line in stderr.splitlines() if line in stages)
     summary = ', '.join(line.decode('ascii') for line in seen) or 'no recognized stage'
-    return f'Desktop worker failed ({status}); observed stages: {summary}.'
+    excel_exit = ('forced cleanup' if b'forced cleanup of the verified Excel process' in seen else
+                  'confirmed normal' if b'verified normal Excel process exit' in seen and b'Excel Quit returned' in seen
+                  else 'unconfirmed')
+    state = ''
+    if start_only:
+        if b'start-only runtime rejected by policy' in seen:
+            state = ' Start-only state was read and rejected by the runtime policy.'
+        elif b'start-only runtime matched policy' in seen:
+            state = ' Start-only state was read and matched the runtime policy.'
+        elif b'start-only runtime state read' in seen:
+            state = ' Start-only state was read; no runtime policy verdict was reached.'
+        else:
+            state = ' Start-only state read did not produce a usable result.'
+    return f'Desktop worker failed ({status}); Excel exit: {excel_exit}; observed stages: {summary}.{state}'
 
 
 def git(repo: Path, *args: str) -> bytes:
@@ -866,28 +935,45 @@ class PilotDesktop:
                 or json.loads(proposal, object_pairs_hook=self.pilot.unique_json_object)
                     != {'kind': self.pilot.M_SOURCE, 'queries': EXPECTED}):
             raise ValueError('Workbook or proposal is outside the qualified #52 synthetic worksheet-load profile.')
+        self.start_only()
+        return EXPECTED.copy(), WIRING
+
+    def start_only(self) -> None:
+        require_job_procedure()
+        failure = 'Start-only state read failed; Excel exit is unconfirmed.'
         try:
-            require_job_procedure()
-            observed = json.loads(command(sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
-                                          'identity', '-', '', json.dumps(RUNTIME), desktop_diagnostics=True))
-        except Exception as error:
-            raise UnresolvedDesktop from error
-        runtime = observed.get('runtime') if isinstance(observed, dict) else None
+            observed = worker_record(command(
+                sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
+                'identity', '-', '', json.dumps(RUNTIME),
+                *(['--allow-forced-cleanup'] if self.allow_forced_cleanup else []),
+                desktop_diagnostics=True, private_log=self.work / 'identity.log', start_only=True), failure)
+        except DesktopWorkerFailure as error:
+            raise UnresolvedDesktop(str(error)) from error
+        runtime = observed.get('runtime')
+        process_exit = observed.get('processExit')
         if (not isinstance(runtime, dict) or runtime.keys() != RUNTIME.keys()
                 or any(not isinstance(item, str) or not item.strip() for item in runtime.values())):
-            raise UnresolvedDesktop('Desktop identity returned incomplete evidence.')
-        if runtime != RUNTIME:
-            raise ValueError('Excel does not match the qualified runtime; no workbook was opened.')
-        return EXPECTED.copy(), WIRING
+            raise UnresolvedDesktop(failure) from DesktopWorkerFailure(failure)
+        rejected = runtime != RUNTIME
+        if process_exit != 'normal':
+            exit_status = 'forced cleanup' if process_exit == 'forced-cleanup' else 'unconfirmed'
+            verdict = 'rejected' if rejected else 'accepted'
+            message = (f'Start-only state was read and {verdict} by the runtime policy; Excel exit: {exit_status}. '
+                       'A normal exit is required.')
+            raise UnresolvedDesktop(message) from DesktopWorkerFailure(message)
+        if rejected:
+            raise ValueError('Start-only state was read and rejected by the runtime policy; Excel exit: confirmed '
+                             'normal. No workbook was opened.')
 
     def native(self, action: str, copy: Path, sha256: str) -> Observation:
         require_job_procedure()
         invocation = self.work / f'{action}-{uuid4().hex}.invoked'
         write_once(invocation, job_invocation(action, copy, sha256, invocation))
-        row = json.loads(command(sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
-                                  action, str(copy), sha256, json.dumps(RUNTIME), str(invocation),
-                                  *(['--allow-forced-cleanup'] if self.allow_forced_cleanup else []),
-                                  desktop_diagnostics=True))
+        row = worker_record(command(sys.executable, '-B', '-X', 'utf8', str(TOOLS / 'excel_pq_desktop.py'),
+                                   action, str(copy), sha256, json.dumps(RUNTIME), str(invocation),
+                                   *(['--allow-forced-cleanup'] if self.allow_forced_cleanup else []),
+                                   desktop_diagnostics=True, private_log=invocation.with_suffix('.log')),
+                            'Desktop worker response could not be read; process exit is unconfirmed.')
         if row.get('processExit') not in ('normal', 'forced-cleanup'):
             raise ValueError('The worker did not report how the dedicated Excel process exited.')
         return Observation(row['session'], row['sha256'], row['refresh'], row['macros'], row['linksUpdated'],
@@ -919,9 +1005,11 @@ class PilotDesktop:
         receipts = [path.with_suffix('.process') for path in invokes]
         saved_session = None
         cleanup_digests = set()
-        host = import_module('win32api').GetComputerName()
         try:
+            if any(not receipt.is_file() for receipt in receipts):
+                return None
             self.pilot.require_private(*invokes, *receipts)
+            host = import_module('win32api').GetComputerName()
             for invocation, receipt in zip(invokes, receipts, strict=True):
                 request = json.loads(self.pilot.read_bounded(invocation, self.pilot.MAX_XML))
                 row = json.loads(self.pilot.read_bounded(receipt, self.pilot.MAX_XML))
@@ -1132,7 +1220,7 @@ def main() -> None:
                                  allow_forced_cleanup=args.allow_forced_cleanup)
             print(markdown(record), end='')
     except Exception as error:
-        if type(error) is ValueError:
+        if type(error) is ValueError or isinstance(error, DesktopWorkerFailure):
             cli.exit(1, f'Blocked: {error}. Do not retry a started write.\n')
         cli.exit(1, f'Blocked ({type(error).__name__}). Inspect private state; do not retry a started write.\n')
 
