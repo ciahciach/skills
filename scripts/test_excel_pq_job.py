@@ -86,6 +86,40 @@ def compete_in_checkout(checkout, state, job, inputs, result):
 
 
 class IntegrationJobTest(unittest.TestCase):
+    def test_stage_b_trial_rejects_unrelated_job_before_any_workbook_access(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory).resolve()
+            plan = IntegrationPlan(10, '1' * 40, '2' * 64, 'fixture-v2', '3' * 64, '4' * 64)
+            job = register(state, MERGE, plan, {'maintainer'})
+            assert job is not None
+            with (patch.object(workflow, 'workbook_bytes') as read,
+                  self.assertRaisesRegex(ValueError, 'pinned stage B job')):
+                workflow.run_desktop(state, job, 10, state, state / 'a.xlsx', state, 'baseline', True,
+                                     qualify_stage_b=True)
+            read.assert_not_called()
+            self.assertFalse((state / f'{job}.started.json').exists())
+
+    def test_stage_b_worker_permit_is_bound_to_one_destination_and_consumed_once(self):
+        with TemporaryDirectory() as directory:
+            state = Path(directory).resolve()
+            destination = state / 'b.xlsx'
+            job = workflow.STAGE_B_JOB
+            input_sha = str(native.STAGE_B_PINS['input_sha256'])
+            (state / f'{job}.started.json').write_text(json.dumps({'attempt': 'test', 'copy': str(destination)}),
+                                                       encoding='utf-8')
+            (state / f'{job}.stage-b-permit.json').write_text(json.dumps({
+                'attempt': 'test', 'copy': str(destination), 'host': 'fixture',
+                'input_sha256': input_sha,
+            }), encoding='utf-8')
+            with (patch.object(workflow, 'canonical_job_store', return_value=state),
+                  patch.object(workflow.onboarding(), 'require_private'),
+                  patch.object(native, 'import_module', return_value=SimpleNamespace(GetComputerName=lambda: 'fixture'))):
+                with self.assertRaisesRegex(ValueError, 'canonical attempt'):
+                    native.authorize_stage_b_phase('save', state / 'different.xlsx', input_sha)
+                native.authorize_stage_b_phase('save', destination, input_sha)
+                with self.assertRaises(FileExistsError):
+                    native.authorize_stage_b_phase('save', destination, input_sha)
+
     def test_handoff_requires_publication_on_main_and_the_exact_ignored_local_copy(self):
         with TemporaryDirectory() as directory:
             repo = Path(directory).resolve()
@@ -1234,7 +1268,38 @@ class IntegrationJobTest(unittest.TestCase):
                         native.main()
                     self.assertEqual(stdout.getvalue(), '')
                     self.assertEqual(invoke_r1.with_suffix('.saved').read_bytes(), invoke_r1.with_suffix('.exit').read_bytes())
-            self.assertEqual(wait.WaitForSingleObject.call_count, 11)
+
+                copy.write_bytes(b'base')
+                invoke.with_suffix('.process').unlink(missing_ok=True)
+                job.Close.reset_mock()
+                app.Quit.reset_mock()
+                book.Save.reset_mock()
+                loaded = SimpleNamespace(Name=native.LOADED, Formula=native.EDITED_M)
+                neighbor = SimpleNamespace(Name=native.NEIGHBOR, Formula=native.NEIGHBOR_M)
+                book.Queries.side_effect = {loaded.Name: loaded, neighbor.Name: neighbor}.__getitem__
+                book.Queries.__iter__.return_value = [loaded, neighbor]
+                pins = {**native.STAGE_B_PINS, 'input_sha256': sha256}
+                approval = {'baseSha256': sha256, 'integration': pins}
+                approval['planSha256'] = digest(json.dumps(approval, sort_keys=True).encode())
+                (work / 'report.json').write_text(json.dumps({'phases': {'plan': {
+                    'approved': True, 'afterM': native.STAGE_B_EDIT, 'plan': approval,
+                }}}), encoding='utf-8')
+                copy.with_name('plan.json').write_text(json.dumps({'planSha256': approval['planSha256']}),
+                                                       encoding='utf-8')
+                with patch.object(native, 'STAGE_B_PINS', pins):
+                    with self.assertRaisesRegex(ValueError, 'exact stage B qualification scope'):
+                        native.run('save', copy, sha256, workflow.RUNTIME, invoke, allow_forced_cleanup=True)
+                    with (patch.object(workflow, 'canonical_job_store', return_value=root),
+                          self.assertRaisesRegex(ValueError, 'canonical claim')):
+                        native.run('save', copy, sha256, workflow.RUNTIME, invoke)
+                    book.Save.assert_not_called()
+                    with patch.object(native, 'authorize_stage_b_phase') as authorized:
+                        native.run('save', copy, sha256, workflow.RUNTIME, invoke)
+                    authorized.assert_called_once_with('save', copy, sha256)
+                book.Save.assert_called_once()
+                self.assertEqual(loaded.Formula, '#table(type table [N = number], {{2}})')
+                self.assertEqual(neighbor.Formula, '#table(type table [N = number], {{10}})')
+            self.assertEqual(wait.WaitForSingleObject.call_count, 12)
             wait.WaitForSingleObject.assert_called_with(process, 10000)
             self.assertEqual(report['sha256'], digest(b'saved'))
             self.assertEqual(report['processExit'], 'normal')
