@@ -3,7 +3,7 @@ name: code-review
 description: "Review the changes since a fixed point (commit, branch, tag, or merge-base) along two axes: Standards (does the code follow this repo's documented coding standards?) and Spec (does the code match what the originating issue/spec asked for?). Runs both reviews in parallel sub-agents and reports them side by side. Use when the user wants to review a branch, a PR, work-in-progress changes, or asks to \"review since X\"."
 ---
 
-Two-axis review of the diff between `HEAD` and a fixed point the user supplies:
+Two-axis review of the diff from a fixed point to `HEAD` or a supplied prospective candidate:
 
 - **Standards**: does the code conform to this repo's documented coding standards?
 - **Spec**: does the code faithfully implement the originating issue / spec?
@@ -18,13 +18,13 @@ The issue tracker should have been provided to you. If not, tell the user to run
 
 Whatever the user said is the fixed point (a commit SHA, branch name, tag, `main`, `HEAD~5`, etc.). If they didn't specify one, ask for it.
 
-If the caller supplies an exact diff against a pinned candidate tree (such as an `implement-spec` pre-commit review), use that diff and its candidate tree on both axes. Record the supplied commit context. Otherwise resolve `HEAD` to the candidate commit SHA and capture `git diff <fixed-point>...<candidate-commit>` (three-dot, against the merge-base) and `git log <fixed-point>..<candidate-commit> --oneline`.
+If the caller supplies an `implement-spec` prospective candidate, use its pinned base, ID and `--expect` replay command (including cwd) instead of a committed-only diff. Verify the replay succeeds, matches the supplied ID and has a non-empty change from the base. A raw-byte difference caused solely by Git's checkout line-ending conversion does not count as a change. For commit context use `git log <base>..<head> --oneline` with the package values. See **Prospective candidate gate** below.
 
-Before going further, confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty. A bad ref or empty diff should fail here, not inside two parallel sub-agents.
+Otherwise, if the caller supplies an exact diff against a pinned candidate tree, use that diff and tree on both axes and record the supplied commit context. For a normal committed review, resolve `HEAD` to the candidate commit SHA and capture `git diff <fixed-point>...<candidate-commit>` (three-dot, against the merge-base) and `git log <fixed-point>..<candidate-commit> --oneline`. Confirm the fixed point resolves (`git rev-parse <fixed-point>`) and the diff is non-empty before dispatch.
 
 ### 2. Identify the spec source
 
-Look for the originating spec, in this order:
+Use the canonical issue/spec supplied with a prospective candidate. Otherwise look for the originating spec, in this order:
 
 1. Issue references in the commit messages (`#123`, `Closes #45`, GitLab `!67`, etc.), fetched via the workflow in the tracker doc.
 2. A path the user passed as an argument.
@@ -34,6 +34,8 @@ Look for the originating spec, in this order:
 ### 3. Identify the standards sources
 
 Search the repo for every file that documents how code should be written. When `CODING_STANDARDS.md` or `CONTRIBUTING.md` exists, it must be on the list. For the root `CODING_STANDARDS.md`, read the candidate snapshot via `git show <candidate-commit>:CODING_STANDARDS.md`. If the caller explicitly overrides the diff with a candidate tree, use that tree for the lookup. If absent in the snapshot, do not substitute a worktree copy or external version.
+
+For a prospective candidate, discover standards in the pinned `head` tree plus the package paths. Read scoped files from the package's `after` content, and files outside the scope from the pinned `head`. A scoped deletion is absent. This also applies to a spec file in the target repo; don't read its live worktree copy.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below: a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
@@ -71,7 +73,13 @@ Issue both sub-agent calls together, in the foreground, and aggregate the report
 - The path or fetched contents of the spec.
 - The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
 
-If the spec is missing, skip the Spec sub-agent and note this in the final report.
+If the spec is missing in a normal review, skip the Spec sub-agent and note this in the final report. For a prospective candidate, missing spec evidence blocks review.
+
+#### Prospective candidate gate
+
+In both briefs, supply the same expected ID and replay command in place of the diff command. Each fresh sub-agent runs it independently and reviews the complete JSON before/after content for every scoped path, including untracked files. If using captured stdout outside the worktree to avoid tool truncation, read the complete replay output, not a manifest alone. Require each reviewer to report the verified `candidateId` and confirm all scoped content was accessible, or report `BLOCKED` with the missing evidence. Neither axis sees the other's findings before reporting.
+
+After both return, replay once more with `--expect`. A failed replay, ID mismatch, missing confirmation, or incomplete candidate access on either axis blocks the prospective review as a whole. Do not report a partial PASS or fall back to a committed-only or live-worktree diff.
 
 ### 5. Aggregate
 
