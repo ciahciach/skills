@@ -23,7 +23,7 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 
 - **An issue tracker.** The skill reads the issues from the tracker [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills) configured. If none has been configured, it stops and tells you to run that first rather than guessing.
 - **Issues with blocking edges**, as [to-tickets](https://aihero.dev/skills-to-tickets) writes them. Without edges the graph is flat, but Kilo still applies its execution limit.
-- **Kilo VS Code:** Agent Manager, an explicit commission covering a closed issue list and worktree starts, an agreed base, and a tracker with verifiable PR merges.
+- **Kilo VS Code:** Agent Manager, Git and Node.js for the read-only review helper, an explicit commission covering a closed issue list and worktree starts, an agreed base, and a tracker with verifiable PR merges.
 - **Other hosts:** A [harness](https://www.aihero.dev/ai-coding-dictionary/harness) that runs subagents in the background and gives each one a git worktree.
 
 ## The Kilo Frontier
@@ -45,6 +45,10 @@ The tracker decides whether a pull request exists at all. If your tracker closes
 Implementers talk to the orchestrator through [context pointers](https://www.aihero.dev/ai-coding-dictionary/context-pointer) (the spec, the ticket, shared exploration notes, earlier commits) rather than pasted summaries. This keeps each subagent's prompt small and leaves room in the orchestrator's window for the graph.
 
 ## Common questions
+
+**Can the reviewers see files that have not been added to Git yet?**
+
+Yes. Before committing, the worker pins the base and the full changes for the intended files. Both reviewers verify the same candidate ID independently without requiring the worker to stage new files first. If the bytes change or a reviewer cannot read the whole package, the worker cannot use that review to publish the candidate.
 
 **Why is my PR still a draft?**
 
@@ -101,7 +105,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 ## It's working if
 
 - Several implementers are running at once whenever the graph and host allow.
-- In Kilo VS Code, a dependent issue starts only after the last verified human merge. Each PR shows review evidence for its published diff.
+- In Kilo VS Code, a dependent issue starts only after the last verified human merge. Each PR shows both axes reviewed the same candidate, with evidence that it matches the published diff.
 - A successor can find a recorded human acceptance result without the original Kilo session and tell what the human reported apart from what the agent ran.
 
 On other hosts:

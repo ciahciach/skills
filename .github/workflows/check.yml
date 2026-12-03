@@ -29,6 +29,9 @@ jobs:
       - name: Check skills and packaging
         run: npm run check-skills
 
+      - name: Test prospective review candidate
+        run: node --test scripts/review-candidate.test.mjs
+
   excel-quick:
     name: Excel quick checks
     runs-on: windows-2025
