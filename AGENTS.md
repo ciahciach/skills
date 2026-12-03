@@ -26,6 +26,8 @@ To (re)link every skill outside `deprecated/` and `misc/` into the local harness
 
 No em-dashes anywhere in this repo's prose (`SKILL.md` files, docs, `README.md`, `CHANGELOG.md`, ADRs, changesets, code comments). Where a sentence reaches for one, rewrite it instead with a comma, colon, period, parentheses, or a conjunction, whichever the sentence actually wants; never do a blind character substitution.
 
+For passive Excel tooling changes, run `python scripts/check-excel.py` from the repo root with Python 3.14 and the `mypy` version pinned in [CI](./.github/workflows/check.yml). No Excel installation is needed. Put new passive checkers under `scripts/` (or under `skills/in-progress/excel-router/` for router code) to include them in typing. Name fast synthetic tests `scripts/test_excel_passive_*.py` to include them in the quick run. In Windows PowerShell, run `python scripts/check-excel.py --full` for the separate, bounded Windows suite, including ACL coverage. Report the quick and full results separately.
+
 Every skill that dispatches a subagent says to start it with a fresh context window. Some harnesses (Codex, for one) fork the parent conversation by default, and a fork inherits the parent's context, which is what the subagent was meant to escape.
 
 ## Agent skills
