@@ -32,8 +32,33 @@ jobs:
       - name: Test prospective review candidate
         run: node --test scripts/review-candidate.test.mjs
 
+  excel-quick:
+    name: Excel quick checks
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        timeout-minutes: 2
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        timeout-minutes: 3
+        with:
+          python-version: '3.14'
+
+      - name: Install mypy
+        timeout-minutes: 3
+        run: python -X utf8 -m pip install mypy==2.3.1
+
+      - name: Run quick checks
+        timeout-minutes: 5
+        run: python scripts/check-excel.py
+
   excel-cli:
-    name: Excel CLI tests and typing
+    name: Excel full Windows suite
     runs-on: windows-2025
     timeout-minutes: 45
     permissions:
@@ -44,28 +69,14 @@ jobs:
         timeout-minutes: 2
 
       - name: Set up Python
-        id: setup-python
         uses: actions/setup-python@v5
         timeout-minutes: 3
         with:
           python-version: '3.14'
 
-      - name: Install mypy
-        id: install-mypy
-        timeout-minutes: 3
-        run: python -X utf8 -m pip install mypy==2.3.1
-
-      - name: Run synthetic onboarding CLI tests
-        if: ${{ !cancelled() && steps.setup-python.outcome == 'success' }}
-        timeout-minutes: 30
+      - name: Run full Windows suite
+        # Leave time for the command to report its own 30-minute timeout.
+        timeout-minutes: 31
         # The ACL check launches Windows PowerShell and needs its native module path.
         shell: powershell
-        run: python -X utf8 -m unittest discover -s scripts -v
-
-      - name: Typecheck Excel scripts and tests
-        if: ${{ !cancelled() && steps.install-mypy.outcome == 'success' }}
-        timeout-minutes: 2
-        run: >-
-          python -X utf8 -m mypy --check-untyped-defs scripts/excel-onboarding.py
-          scripts/excel_power_query.py scripts/test_excel_onboarding.py
-          skills/in-progress/excel-router/route.py scripts/test_excel_router.py
+        run: python scripts/check-excel.py --full
