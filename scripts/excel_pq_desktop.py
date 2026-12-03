@@ -24,6 +24,15 @@ LABEL = 'formula-only'
 BASE_M = '#table(type table [N = number], {{1}})'
 EDITED_M = '#table(type table [N = number], {{2}})'
 NEIGHBOR_M = '#table(type table [N = number], {{9}})'
+STAGE_B_EDIT = '#table(type table [N = number], {{10}})'
+STAGE_B_PINS = {
+    'issue': 10,
+    'source_sha': 'e0f2f41a7910eaf6ed667359715ed66526b35664',
+    'proposal_sha256': '04905d01af922917509dfb05d8c371d22ba125b6cefd9cf5fd0670e411147351',
+    'input_version': 'pq-eaa243144a8a49e7b0ce9d9989460790',
+    'input_sha256': 'dcc4934b1532f594d8261d15f290c3e8f155782a052154f2e8ccfaeebbb0c091',
+    'predecessor_job': 'a65ffd796cda0d461b750e4806161d09c0e88887eff8b807f5c7b4a472e9d0f2',
+}
 QUERY_AND_WAIT = 0x100400  # SYNCHRONIZE | PROCESS_QUERY_INFORMATION
 # A3 covers standard start and read-only recovery on the exact #52 fixture.
 # It does not qualify a retry write, forced cleanup, or customer workbooks.
@@ -370,6 +379,7 @@ def run(action: str, path: Path, approved_sha: str,
         print(message, file=sys.stderr, flush=True)
 
     request: dict[str, str] = {}
+    stage_b = False
     if not probe and action != 'create':
         attempt = prefix / relative[0]
         if invocation is not None:
@@ -385,7 +395,17 @@ def run(action: str, path: Path, approved_sha: str,
         plan = approval['plan']
         if 'integration' in plan and invocation is None:
             raise ValueError('Integration job copies require a qualified procedure and a private invocation record.')
-        if not approval['approved'] or approval['afterM'] != EDITED_M:
+        integration = plan.get('integration', {})
+        if integration.get('predecessor_job') is not None:
+            unsigned = {key: value for key, value in plan.items() if key != 'planSha256'}
+            stage_b = (integration == STAGE_B_PINS and invocation is not None and r1_manifest is None
+                       and r1_phase in ('save', 'reopen') and expected_runtime == R1_RUNTIME
+                       and not allow_forced_cleanup and relative[1:] == candidate
+                       and plan['baseSha256'] == STAGE_B_PINS['input_sha256']
+                       and plan['planSha256'] == hashlib.sha256(json.dumps(unsigned, sort_keys=True).encode()).hexdigest())
+            if not stage_b:
+                raise ValueError('The worker is outside the exact stage B qualification scope.')
+        if not approval['approved'] or approval['afterM'] != (STAGE_B_EDIT if stage_b else EDITED_M):
             raise RuntimeError('The synthetic plan was not approved.')
         if action in ('noop', 'save') and plan['baseSha256'] != approved_sha:
             raise RuntimeError('The copy does not match the approved base SHA-256.')
@@ -408,6 +428,8 @@ def run(action: str, path: Path, approved_sha: str,
         raise RuntimeError('Workbook is locked or already exists.')
     if action not in ('create', 'identity') and digest() != approved_sha:
         raise RuntimeError('Workbook no longer matches the supplied SHA-256.')
+    if stage_b:
+        authorize_stage_b_phase(action, path, approved_sha)
 
     step('check desktop runtime')
     backend = version('pywin32')
@@ -557,7 +579,13 @@ def run(action: str, path: Path, approved_sha: str,
                     if book.AutoSaveOn:
                         raise RuntimeError('AutoSave must be off before native save.')
                     if action == 'save':
-                        book.Queries(LOADED).Formula = EDITED_M
+                        if stage_b:
+                            before = {query.Name: query.Formula.strip() for query in book.Queries}
+                            if before != {LOADED: EDITED_M, NEIGHBOR: NEIGHBOR_M}:
+                                raise RuntimeError('The opened copy does not contain the exact stage A expressions.')
+                            book.Queries(NEIGHBOR).Formula = STAGE_B_EDIT
+                        else:
+                            book.Queries(LOADED).Formula = EDITED_M
                     else:
                         book.Saved = False  # Force a physical save without changing workbook content.
                     book.Save()
@@ -645,6 +673,31 @@ def run(action: str, path: Path, approved_sha: str,
         with r1_diagnostic(True, 'exit_receipt_failed'):
             r1_write_receipt(invocation.with_suffix('.exit'), {**receipt_phase, 'sha256': observed['sha256']})
     return observed
+
+
+def authorize_stage_b_phase(action: str, path: Path, sha256: str) -> None:
+    from excel_pq_job import STAGE_B_JOB, canonical_job_store, job_path, onboarding, write_once
+
+    if action not in ('save', 'reopen') or (action == 'save' and sha256 != STAGE_B_PINS['input_sha256']):
+        raise ValueError('The stage B phase does not match the pinned input.')
+    state = canonical_job_store()
+    claim = job_path(state, STAGE_B_JOB, '.started')
+    permit = job_path(state, STAGE_B_JOB, '.stage-b-permit')
+    if not claim.is_file() or not permit.is_file():
+        raise ValueError('B requires a canonical claim and a verified handoff permit.')
+    onboarding().require_private(state, claim, permit)
+    started = json.loads(claim.read_bytes())
+    if json.loads(permit.read_bytes()) != {
+            'attempt': started['attempt'], 'copy': str(path), 'host': import_module('win32api').GetComputerName(),
+            'input_sha256': STAGE_B_PINS['input_sha256'],
+    } or started['copy'] != str(path):
+        raise ValueError('The stage B permission does not match the canonical attempt.')
+    if action == 'reopen':
+        save = job_path(state, STAGE_B_JOB, '.stage-b-save')
+        onboarding().require_private(save)
+        if json.loads(save.read_bytes()) != {'attempt': started['attempt'], 'sha256': STAGE_B_PINS['input_sha256']}:
+            raise ValueError('The stage B reopen requires the matching prior save claim.')
+    write_once(job_path(state, STAGE_B_JOB, f'.stage-b-{action}'), {'attempt': started['attempt'], 'sha256': sha256})
 
 
 def main() -> None:
