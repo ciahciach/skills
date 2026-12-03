@@ -1,8 +1,10 @@
 import json
 from contextlib import redirect_stderr, redirect_stdout
+from importlib import import_module
 from io import BytesIO, StringIO, TextIOWrapper
 import multiprocessing
 import os
+import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -894,6 +896,27 @@ class IntegrationJobTest(unittest.TestCase):
             result.close()
             loser_result.close()
             self.assertFalse((second / 'second.xlsx').exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process identity check')
+    def test_native_exit_gate_observes_a_neutral_windows_process(self) -> None:
+        # The child stays alive until we send EOF; no Excel or COM is involved.
+        api = import_module('win32api')
+        with subprocess.Popen([sys.executable, '-S', '-c', 'import sys; sys.stdin.buffer.read()'],
+                              stdin=subprocess.PIPE) as child:
+            try:
+                handle = api.OpenProcess(native.QUERY_AND_WAIT, False, child.pid)
+                try:
+                    birth = native.process_birth(handle)
+                    self.assertIs(native.exited(child.pid, birth), False)
+                    child.communicate(timeout=10)
+                    self.assertEqual(child.returncode, 0)
+                    self.assertIs(native.exited(child.pid, birth), True)
+                finally:
+                    handle.Close()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait(timeout=10)
 
     def test_native_exit_gate_rejects_missing_malformed_and_live_process_evidence(self):
         with TemporaryDirectory() as directory:

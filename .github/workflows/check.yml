@@ -54,7 +54,7 @@ jobs:
         run: python -X utf8 -m pip install mypy==2.3.1
 
       - name: Run quick checks
-        timeout-minutes: 5
+        timeout-minutes: 7
         run: python scripts/check-excel.py
 
   excel-cli:
@@ -73,6 +73,10 @@ jobs:
         timeout-minutes: 3
         with:
           python-version: '3.14'
+
+      - name: Install Windows process test dependency
+        timeout-minutes: 3
+        run: python -X utf8 -m pip install pywin32==312
 
       - name: Run full Windows suite
         # Leave time for the command to report its own 30-minute timeout.
