@@ -12,9 +12,9 @@ FULL_TIMEOUT = 30 * 60
 QUICK_TIMEOUT = 120
 
 
-def run_stage(name: str, args: list[str], timeout: int) -> int:
+def run_stage(name: str, args: list[str], timeout: int, *, cwd: Path = ROOT) -> int:
     print(f'Running {name} (limit: {timeout}s)', flush=True)
-    with subprocess.Popen([sys.executable, '-B', '-X', 'utf8', *args], cwd=ROOT) as child:
+    with subprocess.Popen([sys.executable, '-B', '-X', 'utf8', *args], cwd=cwd) as child:
         try:
             status = child.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -56,6 +56,13 @@ def main() -> int:
                                          '-p', 'test_excel_passive_*.py', '-v'], QUICK_TIMEOUT)
     if status:
         return status
+    if os.name == 'nt':
+        status = run_stage('Power Query synthetic geometry regression', [
+            '-m', 'unittest', '-v', 'test_excel_onboarding.OnboardingTest.'
+            'test_only_synthetic_job_verifier_accepts_existing_window_geometry_changes',
+        ], QUICK_TIMEOUT, cwd=ROOT / 'scripts')
+        if status:
+            return status
     # These standalone desktop pilots require Office-specific dependencies and stubs.
     desktop_pilot_exclude = r'(^|/)(qualify-excel-com|userform_abc)\.py$'
     return run_stage('typecheck', ['-m', 'mypy', '--check-untyped-defs', '--exclude', desktop_pilot_exclude,
