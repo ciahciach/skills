@@ -1060,7 +1060,7 @@ def markdown(record: dict[str, Any]) -> str:
 
 
 def canonical_job_store() -> Path:
-    if os.name != 'nt':
+    if sys.platform != 'win32':
         raise ValueError('The canonical job store requires Windows.')
     # Ask Windows for Local AppData rather than trusting a session's environment.
     local = ctypes.create_unicode_buffer(260)
