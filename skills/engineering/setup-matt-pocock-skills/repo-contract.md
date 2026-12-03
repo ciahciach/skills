@@ -76,7 +76,7 @@ The standalone `pq-plan`, `pq-prepare` and `pq-verify` commands below remain pas
 
 ## Existing VBA Modules
 
-The [desktop trial for #32](https://github.com/ciahciach/skills/issues/32#issuecomment-7172541831) confirmed the edits and re-export on an isolated synthetic copy only. Use the preservation rules in [Managed Scope](#managed-scope), not the trial's historical acceptance criterion. The trial does not establish routine desktop qualification.
+Keep routine desktop import blocked. The [qualification review in #178](https://github.com/ciahciach/skills/issues/178#issuecomment-7386138388) records which observations are reusable from the historical trial and which checks are still missing. Use the current preservation rules in [Managed Scope](#managed-scope), not the trial's historical acceptance criterion.
 
 The `vba-*` commands in `scripts/excel-onboarding.py` form a passive pilot for a pinned XLSM with standard, class and workbook/worksheet document modules only. Require a complete, unsigned, editable project and explicit host code names. Signed or protected projects, UserForms, XLM, connections and external links are outside this pilot. Existing `docProps/custom.xml` is allowed and must remain byte-identical during no-op and import saves; adding or removing it also fails preservation. The CLI does not open Excel or parse VBA's internal binary streams; the desktop evidence producer must be able to observe and preserve more than the visible `CodeModule` text. The pilot has no desktop qualification yet. The simulated CLI test is not authorization or proof of Excel behavior.
 
