@@ -24,7 +24,7 @@ from uuid import uuid4
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
-from excel_pq_desktop import (BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M, R1, R1_CODE,
+from excel_pq_desktop import (BASE_M, EDITED_M, LABEL, LOADED, NEIGHBOR, NEIGHBOR_M, STAGE_B_EDIT, STAGE_B_PINS, R1, R1_CODE,
                               R1_FAILURE_CODES, R1_INPUT_SHA256, R1_NOOP_D01, exited, job_invocation, r1_paths,
                               r1_save_evidence, r1_trial_scope, require_job_procedure, valid_process_identities)
 
@@ -35,6 +35,7 @@ ROUTER = 'skills/in-progress/excel-router/route.py'
 ROUTER_BLOB = '1f01a9e7c1654ad61b67b0ce2691a74ded5d7546'
 MANIFEST = 'excel/integration-jobs/{pr}.json'
 PROPOSAL = 'excel/power-query.json'
+PUBLISHED_EVIDENCE = 'excel/integration-evidence/{job}.md'
 MAX_PACKAGE = 64 * 1024 * 1024
 QUALIFICATION = 'https://github.com/ciahciach/skills/pull/58'
 NATIVE_RETRY_QUALIFICATION: str | None = 'https://github.com/ciahciach/skills/issues/125#issuecomment-7353270108'
@@ -42,6 +43,9 @@ RUNTIME = {'excel': '16.0 build 20527.0', 'pywin32': '312'}
 LOADS = (('PilotTable', 'Odbior!B5:B6', 'Connection'), ('PilotNeighborTable', 'Odbior!E5:E6', 'Connection1'))
 WIRING = tuple(value for load in LOADS for value in load)
 EXPECTED = {LOADED: EDITED_M, NEIGHBOR: NEIGHBOR_M}
+STAGE_B_JOB = '3ba9faf7b4c0d1ecfdfa2ff6150e9716870af71aee8886f7f77f15c3fdc3ea28'
+STAGE_B_SYNC = '43d05a7e6ea1ac3e7c1cfc85ad41fe9498e0e6089d45c874179387563f06dab8'
+STAGE_B_TRIAL = 'Exact synthetic stage B qualification attempt for #126; not a routine write qualification'
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,7 @@ class IntegrationPlan:
     proposal_sha256: str
     input_version: str
     input_sha256: str
+    predecessor_job: str | None = None
 
 
 @dataclass(frozen=True)
@@ -80,8 +85,14 @@ def register(state: Path, merge: MergeReceipt, plan: IntegrationPlan | None,
             or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}', plan.input_version)):
         raise ValueError('Invalid merge or pinned integration plan.')
     job = hashlib.sha256(f'{merge.repository.lower()}@{merge.merge_sha}'.encode()).hexdigest()
+    if plan.predecessor_job is not None and (
+            not re.fullmatch(r'[0-9a-f]{64}', plan.predecessor_job) or plan.predecessor_job == job):
+        raise ValueError('Invalid predecessor job identifier.')
     path = state / f'{job}.json'
-    record = {'merge': {**asdict(merge), 'repository': merge.repository.lower()}, 'plan': asdict(plan)}
+    pins = asdict(plan)
+    if plan.predecessor_job is None:
+        del pins['predecessor_job']
+    record = {'merge': {**asdict(merge), 'repository': merge.repository.lower()}, 'plan': pins}
     try:
         write_once(path, record)
     except FileExistsError:
@@ -98,6 +109,9 @@ class VerifiedInput:
     workbook: Path
     sync_path: Path | None = None
     sync_sha256: str | None = None
+    original: Path | None = None
+    trial_repo: Path | None = None
+    executor_revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -440,12 +454,18 @@ def exclusively(state: Path, job: str, action: Callable[[], T]) -> T:
 
 
 def start_attempt(state: Path, job: str, issue: int, inputs: VerifiedInput, copy: Path,
-                  desktop: Desktop, *, single_writer: bool) -> dict[str, Any]:
+                  desktop: Desktop, *, single_writer: bool, stage_b_trial: bool = False) -> dict[str, Any]:
     attempt_path = job_path(state, job, '.started')
     if attempt_path.exists():
         raise ValueError('This job already started; use recover or publish, not start.')
-    run = checked_job(state, job, issue, inputs, single_writer)
-    return run_attempt(state, job, inputs, copy, desktop, run, attempt_path)
+    if stage_b_trial:
+        if inputs.trial_repo is None or inputs.executor_revision is None or job != STAGE_B_JOB:
+            raise ValueError('B requires the exact stage B job and a reviewed executor.')
+        check_handoff(state, job, issue, inputs.trial_repo, inputs.workbook)
+        check_stage_b_host(state)
+    run = checked_job(state, job, issue, inputs, single_writer, stage_b_trial=stage_b_trial)
+    return run_attempt(state, job, inputs, copy, desktop, run, attempt_path,
+                       procedure_qualification=STAGE_B_TRIAL if stage_b_trial else None)
 
 
 def check_sync(inputs: VerifiedInput) -> None:
@@ -454,6 +474,8 @@ def check_sync(inputs: VerifiedInput) -> None:
     if inputs.sync_path is not None and digest(onboarding().read_bounded(
             inputs.sync_path, onboarding().MAX_XML)) != inputs.sync_sha256:
         raise ValueError('The approved synchronization point changed.')
+    if inputs.original is not None and digest(workbook_bytes(inputs.original)) != R1_INPUT_SHA256:
+        raise ValueError('The original synthetic workbook changed.')
 
 
 @dataclass(frozen=True)
@@ -463,12 +485,19 @@ class JobRun:
     base: bytes
 
 
-def checked_job(state: Path, job: str, issue: int, inputs: VerifiedInput, single_writer: bool) -> JobRun:
+def checked_job(state: Path, job: str, issue: int, inputs: VerifiedInput, single_writer: bool, *,
+                stage_b_trial: bool = False) -> JobRun:
     inspection_hold = job_path(state, job, '.inspection-blocked')
     if inspection_hold.exists():
         raise ValueError('Desktop preflight has unresolved effects; operator intervention is required.')
     record = json.loads(job_path(state, job).read_bytes())
     plan = IntegrationPlan(**record['plan'])
+    if stage_b_trial:
+        if (job != STAGE_B_JOB or asdict(plan) != STAGE_B_PINS or inputs.original is None
+                or inputs.sync_sha256 != STAGE_B_SYNC):
+            raise ValueError('Trial inputs do not match the pinned stage B job and original synchronization point.')
+    else:
+        require_standalone_job(plan)
     if type(issue) is not int or issue != plan.issue:
         raise ValueError('Start manually from the Issue assigned to this job.')
     if single_writer is not True:
@@ -493,7 +522,7 @@ class Attempt:
 def run_attempt(state: Path, job: str, inputs: VerifiedInput, copy: Path, desktop: Desktop,
                 run: JobRun, attempt_path: Path, *, procedure_qualification: str | None = None) -> dict[str, Any]:
     plan, base = run.plan, run.base
-    if desktop.evidence_class == 'native-desktop':
+    if desktop.evidence_class == 'native-desktop' and plan.predecessor_job is None:
         require_native_input(plan.input_version, plan.input_sha256)
     if not desktop.qualification:
         raise ValueError('No matching desktop qualification.')
@@ -526,6 +555,11 @@ def run_attempt(state: Path, job: str, inputs: VerifiedInput, copy: Path, deskto
     if workbook_bytes(inputs.workbook) != base:
         raise ValueError('The input changed before staging.')
     check_sync(inputs)
+    if procedure_qualification == STAGE_B_TRIAL:
+        write_once(job_path(state, job, '.stage-b-permit'), {
+            'attempt': attempt.attempt, 'copy': attempt.copy, 'host': import_module('win32api').GetComputerName(),
+            'input_sha256': plan.input_sha256,
+        })
     with copy.open('xb') as stream:
         stream.write(base)
     saved = desktop.save(copy, plan.input_sha256)
@@ -646,7 +680,8 @@ def verify_and_record(state: Path, job: str, inputs: VerifiedInput, run: JobRun,
     package_evidence = 'passive M, load wiring and adjacent parts comparison' if native else 'simulated'
     if save_metadata:
         package_evidence += '; changed Excel save metadata fields: ' + ', '.join(save_metadata)
-    report = {**asdict(plan), 'repository': merge.repository, 'pr': merge.pr, 'merge_sha': merge.merge_sha,
+    report = {**{name: value for name, value in asdict(plan).items() if value is not None},
+              'repository': merge.repository, 'pr': merge.pr, 'merge_sha': merge.merge_sha,
               'job': job, 'attempt': attempt.attempt, 'mode': 'synthetic', 'environment': desktop.environment,
               'evidence_class': desktop.evidence_class,
               'qualification': desktop.qualification,
@@ -670,7 +705,10 @@ def verify_and_record(state: Path, job: str, inputs: VerifiedInput, run: JobRun,
               'data_model_present': 'no' if native else 'simulated',
               'checks': {'copy_only': True, 'independent_readback': True, 'm_matches': True,
                          'load_wiring_preserved': True, 'base_unchanged': True, 'refresh': False,
-                         'macros': False, 'links_updated': False}}
+                          'macros': False, 'links_updated': False}}
+    if inputs.executor_revision is not None:
+        report['executor_revision'] = inputs.executor_revision
+    report['verified_markdown'] = markdown(report)
     write_once(job_path(state, job, '.verified'), report)
     return report
 
@@ -714,6 +752,94 @@ def desktop_failure(stderr: bytes, status: str) -> str:
 
 def git(repo: Path, *args: str) -> bytes:
     return command('git', '--no-replace-objects', *args, cwd=repo)
+
+
+def require_standalone_job(plan: IntegrationPlan) -> None:
+    if plan.predecessor_job is not None:
+        raise ValueError('Chained desktop writes are not qualified; check-handoff is read-only.')
+
+
+def check_handoff(state: Path, job: str, issue: int, repo: Path, copy: Path) -> tuple[str, str]:
+    """Check A's published evidence before examining the candidate B input. Never stage a copy."""
+    b = json.loads(job_path(state, job).read_bytes())
+    plan = IntegrationPlan(**b['plan'])
+    merge = MergeReceipt(**b['merge'])
+    predecessor = plan.predecessor_job
+    if predecessor is None or predecessor == job or issue != plan.issue:
+        raise ValueError('Use the chained job and its assigned execution Issue.')
+    a = json.loads(job_path(state, predecessor).read_bytes())
+    earlier = MergeReceipt(**a['merge'])
+    evidence_path = job_path(state, predecessor, '.verified')
+    if not evidence_path.is_file():
+        raise ValueError('The predecessor has no verified local report.')
+    report = json.loads(evidence_path.read_bytes())
+    if (earlier.repository != merge.repository or earlier.pr == merge.pr or earlier.merge_sha == merge.merge_sha
+            or earlier.base != 'main' or merge.base != 'main'
+            or (report['repository'], report['job'], report['pr'], report['issue'], report['merge_sha'])
+            != (earlier.repository, predecessor, earlier.pr, a['plan']['issue'], earlier.merge_sha)
+            or (report['mode'], report['evidence_class'], report['verification'])
+            != ('synthetic', 'native-desktop', 'verified')):
+        raise ValueError('The predecessor report is not verified desktop evidence for this sequence.')
+    if (report['output_version'], report['output_sha256']) != (plan.input_version, plan.input_sha256):
+        raise ValueError('The pinned input version or SHA-256 does not match the predecessor report.')
+    expected = report.get('verified_markdown')
+    if not expected:
+        raise ValueError('The predecessor has no immutable verified Markdown for handoff.')
+
+    main = command('gh', 'api', f'repos/{merge.repository}/git/ref/heads/main', '--jq', '.object.sha').decode().strip()
+    if not re.fullmatch(r'[0-9a-f]{40}', main):
+        raise ValueError('GitHub did not return the exact main commit.')
+    proof = PUBLISHED_EVIDENCE.format(job=predecessor)
+    try:
+        history = git(repo, 'rev-list', '--first-parent', f'{earlier.merge_sha}^1..{main}').decode().splitlines()
+        if history.index(merge.merge_sha) >= history.index(earlier.merge_sha):
+            raise ValueError('Invalid merge order.')
+        parent = f'{merge.merge_sha}^1'
+        published = git(repo, 'show', f'{parent}:{proof}')
+        current = git(repo, 'show', f'{main}:{proof}')
+    except ValueError:
+        raise ValueError('The predecessor proof must be published on main before the dedicated B merge and still present.') from None
+    if any(blob.decode('utf-8').replace('\r\n', '\n') != expected for blob in (published, current)):
+        raise ValueError('The proof on main differs from the verified predecessor report.')
+
+    if not copy.is_file():
+        raise ValueError('The local predecessor copy is missing.')
+    if copy.resolve() != copy or not copy.is_relative_to(repo) or copy.suffix.lower() != '.xlsx':
+        raise ValueError('Use the unaliased local XLSX in the project repository.')
+    require_ignored_workbook(repo, copy)
+    if digest(workbook_bytes(copy)) != plan.input_sha256:
+        raise ValueError('The local predecessor copy does not match the pinned SHA-256.')
+    return plan.input_version, plan.input_sha256
+
+
+def require_ignored_workbook(repo: Path, workbook: Path) -> None:
+    name = workbook.relative_to(repo).as_posix()
+    if git(repo, 'ls-files', '--', f':(literal){name}'):
+        raise ValueError('The synthetic workbook must be ignored and untracked.')
+    try:
+        git(repo, 'check-ignore', '--', name)
+    except ValueError:
+        raise ValueError('The synthetic workbook must be ignored and untracked.') from None
+
+
+def check_stage_b_host(state: Path) -> None:
+    pilot = onboarding()
+    predecessor = str(STAGE_B_PINS['predecessor_job'])
+    claim = job_path(state, predecessor, '.started')
+    pilot.require_private(claim)
+    saved_copy = Path(json.loads(claim.read_bytes())['copy'])
+    work = saved_copy.parents[3]
+    receipts = list(work.glob('reopen-*.process'))
+    if len(receipts) != 1:
+        raise ValueError('No unique desktop receipt for the verified A reopen.')
+    receipt = receipts[0]
+    pilot.require_private(work, receipt)
+    row = json.loads(receipt.read_bytes())
+    if (row.get('host') != import_module('win32api').GetComputerName()
+            or row.get('request') != job_invocation('reopen', saved_copy, str(STAGE_B_PINS['input_sha256']),
+                                                    receipt.with_suffix('.invoked'))
+            or not valid_process_identities(row)):
+        raise ValueError('Stage B must run on the same desktop as the verified A reopen.')
 
 
 def intake(state: Path, repo: Path, repository: str, pr: int, authorized_mergers: set[str]) -> str | None:
@@ -784,6 +910,8 @@ class PilotDesktop:
         self.work = work
         self.plan = plan
         self.qualification = qualification
+        self.stage_b = asdict(plan) == STAGE_B_PINS
+        self.expected = {**EXPECTED, NEIGHBOR: STAGE_B_EDIT} if self.stage_b else EXPECTED
 
     def preflight(self, base: bytes, proposal: bytes) -> tuple[dict[str, str], tuple[str, ...]]:
         snapshot = self.pilot.checked_query_snapshot(base)
@@ -856,7 +984,7 @@ class PilotDesktop:
                 or sheets[0].get('excludedFormulaRecords') != 0 or sheets[0].get('tables') != 2
                 or sheets[0].get('calculatedColumnTemplates') != 0
                 or sorted(cached, key=lambda cell: cell[0] or '') != [('B6', 'n', ['1']), ('E6', 'n', ['9'])]
-                or snapshot.queries != {LOADED: BASE_M, NEIGHBOR: NEIGHBOR_M}
+                or snapshot.queries != (EXPECTED if self.stage_b else {LOADED: BASE_M, NEIGHBOR: NEIGHBOR_M})
                 or connection_names != {query: load[2] for query, load in zip((LOADED, NEIGHBOR), LOADS, strict=True)}
                 or len(connections) != 2 or {(row['sheet'], row['range'], row['table'],
                                              connections[row['connectionId']]) for row in wiring['worksheetLoads']}
@@ -864,7 +992,7 @@ class PilotDesktop:
                         for (table, location, _), query in zip(LOADS, (LOADED, NEIGHBOR), strict=True)
                         for sheet, address in (location.split('!'),)}
                 or json.loads(proposal, object_pairs_hook=self.pilot.unique_json_object)
-                    != {'kind': self.pilot.M_SOURCE, 'queries': EXPECTED}):
+                    != {'kind': self.pilot.M_SOURCE, 'queries': self.expected}):
             raise ValueError('Workbook or proposal is outside the qualified #52 synthetic worksheet-load profile.')
         try:
             require_job_procedure()
@@ -878,7 +1006,7 @@ class PilotDesktop:
             raise UnresolvedDesktop('Desktop identity returned incomplete evidence.')
         if runtime != RUNTIME:
             raise ValueError('Excel does not match the qualified runtime; no workbook was opened.')
-        return EXPECTED.copy(), WIRING
+        return self.expected.copy(), WIRING
 
     def native(self, action: str, copy: Path, sha256: str) -> Observation:
         require_job_procedure()
@@ -900,7 +1028,7 @@ class PilotDesktop:
         approval['planSha256'] = digest(json.dumps(approval, sort_keys=True).encode())
         write_once(copy.with_name('plan.json'), {'planSha256': approval['planSha256']})
         write_once(self.work / 'report.json', {'phases': {'plan': {'plan': approval, 'approved': True,
-                                                                  'afterM': EDITED_M}}})
+                                                                   'afterM': STAGE_B_EDIT if self.stage_b else EDITED_M}}})
         saved = self.native('save', copy, input_sha256)
         write_once(self.work / 'save.json', {'sha256': saved.sha256})
         return saved
@@ -963,7 +1091,7 @@ class PilotDesktop:
         snapshot = self.pilot.checked_query_snapshot(base)
         try:
             changes: list[str] = self.pilot.verify_query_copy(
-                base, snapshot, result, EXPECTED, folder, synthetic_pq_job_geometry=True,
+                base, snapshot, result, self.expected, folder, synthetic_pq_job_geometry=True,
             )
         except self.pilot.QueryCopyMismatch as error:
             raise InvalidCopy(str(error)) from None
@@ -978,8 +1106,12 @@ def require_native_retry() -> str:
 
 def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_store: Path,
                 baseline: str, single_writer: bool, *, recovering: bool = False,
-                 retry_invalid: bool = False, allow_forced_cleanup: bool = False) -> dict[str, Any]:
+                retry_invalid: bool = False, allow_forced_cleanup: bool = False,
+                qualify_stage_b: bool = False) -> dict[str, Any]:
     require_job_procedure()
+    if qualify_stage_b and (job != STAGE_B_JOB or issue != STAGE_B_PINS['issue']
+                            or recovering or retry_invalid or allow_forced_cleanup):
+        raise ValueError('Qualification requires the pinned stage B job and disallows recovery and forced cleanup.')
     if retry_invalid:
         if not recovering:
             raise ValueError('Retry requires recover, not start.')
@@ -987,12 +1119,23 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
     if not single_writer or os.name != 'nt':
         raise ValueError('Requires a controlled, logged-in Windows session guaranteed to have one writer.')
     plan = IntegrationPlan(**json.loads(job_path(state, job).read_bytes())['plan'])
-    require_native_input(plan.input_version, plan.input_sha256)
+    if qualify_stage_b:
+        if asdict(plan) != STAGE_B_PINS:
+            raise ValueError('Qualification requires the pinned stage B job and plan.')
+        revision = git(TOOLS.parent, 'rev-parse', 'HEAD').decode().strip()
+        evidence = 'skills/in-progress/setup-excel-repo/pq-integration-evidence.md'
+        for path in (*[f'scripts/{name}' for name in R1_CODE], evidence):
+            if git(TOOLS.parent, 'show', f'{revision}:{path}').replace(b'\r\n', b'\n') != (
+                    TOOLS.parent / path).read_bytes().replace(b'\r\n', b'\n'):
+                raise ValueError('Run stage B from the clean reviewed executor revision.')
+    else:
+        revision = None
+        require_standalone_job(plan)
+        require_native_input(plan.input_version, plan.input_sha256)
     if not base.is_file() or not base.is_relative_to(repo) or base.suffix.lower() != '.xlsx':
         raise ValueError('Provide the pinned local synthetic XLSX in the project repository.')
     name = base.relative_to(repo).as_posix()
-    if git(repo, 'ls-files', '--', f':(literal){name}') or not git(repo, 'check-ignore', '--', name):
-        raise ValueError('The synthetic input must be ignored and untracked.')
+    require_ignored_workbook(repo, base)
     source = git(repo, 'rev-parse', '--verify', f'{plan.source_sha}^{{commit}}').decode().strip()
     pilot = onboarding()
     pilot.require_private(state, base)
@@ -1003,13 +1146,21 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
     sync = json.loads(sync_bytes)
     metadata, artifacts = pilot.verified_export(repo, sync_store, pilot.repo_path(repo, baseline),
                                                 sync['manifestSha256'])
-    version_sha = digest(workbook_bytes(base))
+    original = repo / 'base.xlsx' if qualify_stage_b else base
+    if qualify_stage_b:
+        if digest(sync_bytes) != STAGE_B_SYNC or original.resolve() != original:
+            raise ValueError('The original synchronization point is not the exact stage B qualification input.')
+        require_ignored_workbook(repo, original)
+        pilot.require_private(original)
+    version_sha = digest(workbook_bytes(original))
+    name = original.relative_to(repo).as_posix()
     if (version_sha != sync['versionSha256'] or 'power-query.json' not in artifacts
             or sync['schema'] != metadata['schema'] or sync['versionSha256'] != metadata['versionSha256']
             or sync['workbook'] != name or metadata['workbook'] != name):
         raise ValueError('The input does not match the approved Power Query synchronization point.')
-    inputs = VerifiedInput(source, git(repo, 'show', f'{source}:{PROPOSAL}'), version_sha, base,
-                           sync_path, digest(sync_bytes))
+    inputs = VerifiedInput(source, git(repo, 'show', f'{source}:{PROPOSAL}'),
+                           plan.input_version if qualify_stage_b else version_sha, base, sync_path, digest(sync_bytes),
+                           original if qualify_stage_b else None, repo if qualify_stage_b else None, revision)
     qualification = select_qualification(version('pywin32'))
     parent = Path(tempfile.gettempdir()).resolve() / 'kilo'
     candidate: Path | None = None
@@ -1034,7 +1185,14 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
         pilot.require_private(work, copy.parent)
         return PilotDesktop(pilot, work, plan, qualification, allow_forced_cleanup=allow_forced_cleanup)
 
-    if recovering:
+    if qualify_stage_b:
+        def trial() -> dict[str, Any]:
+            copy, desktop = fresh()
+            return start_attempt(state, job, issue, inputs, copy, desktop,
+                                 single_writer=single_writer, stage_b_trial=True)
+
+        report = exclusively(state, job, trial)
+    elif recovering:
         report = recover(state, job, issue, inputs, previous, fresh if retry_invalid else None,
                          single_writer=single_writer)
     else:
@@ -1046,6 +1204,8 @@ def run_desktop(state: Path, job: str, issue: int, repo: Path, base: Path, sync_
 
 
 def markdown(record: dict[str, Any]) -> str:
+    if 'verified_markdown' in record:
+        return record['verified_markdown']
     path = TOOLS.parent / 'skills/in-progress/setup-excel-repo/pq-integration-evidence.md'
     template = path.read_text(encoding='utf-8')
     if 'procedure_qualification' not in record:
@@ -1055,6 +1215,12 @@ def markdown(record: dict[str, Any]) -> str:
     if 'save_process_exit' not in record:
         template = template.replace('| Excel process after save | $save_process_exit |\n', '').replace(
             '| Excel process after readback | $readback_process_exit |\n', '')
+    if record.get('predecessor_job'):
+        template = template.replace('| Input version / SHA-256 |',
+                                    '| Executor revision | `$executor_revision` |\n'
+                                    '| Predecessor job | `$predecessor_job` |\n| Input version / SHA-256 |')
+        template = template.replace('| Input preserved by SHA-256 | $base_unchanged |',
+                                    '| A input, original workbook and approved sync preserved by SHA-256 | $base_unchanged |')
     return Template(template).substitute(**record, **record['checks'],
                                          claim_limit='Single synthetic #52 worksheet-load profile only.')
 
@@ -1084,18 +1250,23 @@ def main() -> None:
     incoming.add_argument('--repository', required=True)
     incoming.add_argument('--pr', type=int, help='Reconcile a PR explicitly; otherwise read a closed-PR event on stdin.')
     incoming.add_argument('--authorized-merger', action='append', required=True)
-    for action in ('start', 'recover'):
+    for action in ('start', 'recover', 'check-handoff'):
         manual = commands.add_parser(action)
         manual.add_argument('--job', required=True)
         manual.add_argument('--issue', type=int, required=True)
         manual.add_argument('--repo', type=Path, required=True)
         manual.add_argument('--input', type=Path, required=True)
+        if action == 'check-handoff':
+            continue
         manual.add_argument('--sync-store', type=Path, required=True, help='Private store of approved onboarding state.')
         manual.add_argument('--baseline', required=True, help='Reviewed Power Query export relative to the project root.')
         manual.add_argument('--controlled-one-writer', action='store_true')
         if action == 'recover':
             manual.add_argument('--retry-invalid', action='store_true',
                                 help='Allow a fresh save only after proving the prior attempt stopped without a valid result.')
+        if action == 'start':
+            manual.add_argument('--qualify-stage-b', action='store_true',
+                                help='Explicitly run the single #126 sandbox B qualification; not routine mode.')
         manual.add_argument('--allow-forced-cleanup', action='store_true',
                             help='Confirm the project and task authorize terminating only the verified owned Excel process.')
     evidence = commands.add_parser('publish', help='Emit the persisted Markdown only; never open or save a workbook.')
@@ -1125,11 +1296,17 @@ def main() -> None:
                     return
                 pr = event['number']
             print(intake(state, repo, args.repository, pr, set(args.authorized_merger)) or 'no integration job')
+        elif args.action == 'check-handoff':
+            output_version, sha256 = check_handoff(state, args.job, args.issue, repo, args.input.absolute())
+            print(f'Handoff checks passed: {output_version} / {sha256}. Read-only; no B write is qualified.')
         else:
-            record = run_desktop(state, args.job, args.issue, repo, args.input.resolve(strict=True),
+            input_path = (args.input.absolute() if getattr(args, 'qualify_stage_b', False)
+                          else args.input.resolve(strict=True))
+            record = run_desktop(state, args.job, args.issue, repo, input_path,
                                  args.sync_store.resolve(strict=True), args.baseline, args.controlled_one_writer,
                                  recovering=args.action == 'recover', retry_invalid=getattr(args, 'retry_invalid', False),
-                                 allow_forced_cleanup=args.allow_forced_cleanup)
+                                 allow_forced_cleanup=args.allow_forced_cleanup,
+                                 qualify_stage_b=getattr(args, 'qualify_stage_b', False))
             print(markdown(record), end='')
     except Exception as error:
         if type(error) is ValueError:

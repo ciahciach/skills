@@ -989,8 +989,6 @@ class OnboardingTest(unittest.TestCase):
         import excel_pq_job as job_workflow
 
         pilot = job_workflow.onboarding()
-        job = job_workflow.PilotDesktop(pilot, self.repo, job_workflow.IntegrationPlan(
-            1, '1' * 40, '2' * 64, '3' * 64, '3' * 64), 'synthetic-test-only')
         candidate = self.repo / 'candidate.xlsx'
         old = '<workbookView xWindow="-1" yWindow="10" windowWidth="20" windowHeight="30" activeTab="0"/>'
         new = ('<workbookView xWindow="-2147483648" yWindow="2147483647" '
@@ -1011,6 +1009,9 @@ class OnboardingTest(unittest.TestCase):
         base = self.book.read_bytes()
         snapshot = pilot.checked_query_snapshot(base)
         expected = {**snapshot.queries, 'Loaded Query': '#table(type table [N = number], {{2}})'}
+        with patch.object(job_workflow, 'EXPECTED', expected):
+            job = job_workflow.PilotDesktop(pilot, self.repo, job_workflow.IntegrationPlan(
+                1, '1' * 40, '2' * 64, '3' * 64, '3' * 64), 'synthetic-test-only')
         cases = {
             'approved': (new, {}, True),
             'extra-view': (new + old, {}, False),
@@ -1026,7 +1027,7 @@ class OnboardingTest(unittest.TestCase):
             'different-worksheet': (new, {'cell_formula': '2+3'}, False),
         }
         for case, (view, overrides, allowed) in cases.items():
-            with self.subTest(case=case), patch.object(job_workflow, 'EXPECTED', expected):
+            with self.subTest(case=case):
                 self.save_query_fixture(candidate, 2, copy_metadata=metadata(view, '2', candidate.parent), **overrides)
                 if allowed:
                     with self.assertRaisesRegex(pilot.Blocked, 'preservation of adjacent workbook parts'):
@@ -1043,8 +1044,7 @@ class OnboardingTest(unittest.TestCase):
         with self.subTest(case='geometry-with-two-existing-views'):
             self.save_query_fixture(self.book, 1, copy_metadata=metadata(old + old, '1', candidate.parent))
             self.save_query_fixture(candidate, 2, copy_metadata=metadata(new + old, '1', candidate.parent))
-            with patch.object(job_workflow, 'EXPECTED', expected), self.assertRaisesRegex(
-                    job_workflow.InvalidCopy, 'preservation of adjacent workbook parts'):
+            with self.assertRaisesRegex(job_workflow.InvalidCopy, 'preservation of adjacent workbook parts'):
                 job.verify_package(self.book.read_bytes(), candidate.read_bytes(), candidate.parent)
 
         with self.subTest(case='saved-copy-has-no-M'):
@@ -1074,8 +1074,7 @@ class OnboardingTest(unittest.TestCase):
 
         with self.subTest(case='base-comparison-is-unreadable'):
             self.save_query_fixture(candidate, 2, copy_metadata=metadata(new, '2', candidate.parent))
-            with (patch.object(job_workflow, 'EXPECTED', expected),
-                  patch.object(pilot, 'preserved_parts', side_effect=BadZipFile('Bad CRC in base')),
+            with (patch.object(pilot, 'preserved_parts', side_effect=BadZipFile('Bad CRC in base')),
                   self.assertRaisesRegex(BadZipFile, 'Bad CRC in base')):
                 job.verify_package(base, candidate.read_bytes(), candidate.parent)
 
@@ -1128,24 +1127,24 @@ class OnboardingTest(unittest.TestCase):
             self.save_query_fixture(fresh, 2, copy_metadata=metadata(new, '2', fresh.parent))
             valid = fresh.read_bytes()
             fresh.unlink()
-            desktop = InterruptedSave(pilot, self.repo, plan, 'fixture-only')
-            retry = RetrySave(pilot, self.repo, plan, 'fixture-only')
+            with patch.object(job_workflow, 'EXPECTED', expected):
+                desktop = InterruptedSave(pilot, self.repo, plan, 'fixture-only')
+                retry = RetrySave(pilot, self.repo, plan, 'fixture-only')
             with self.subTest(case='ambiguous-workbook-XML' if malformed else 'explicit-active-tab-retry'):
                 with self.assertRaises(job_workflow.UnresolvedDesktop):
                     job_workflow.start(self.store, identifier, 1, inputs, candidate, desktop, single_writer=True)
-                with patch.object(job_workflow, 'EXPECTED', expected):
-                    if malformed:
-                        with self.assertRaises(ET.ParseError):
-                            job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop, self.fail,
-                                                 single_writer=True)
-                        self.assertFalse(fresh.exists())
-                        self.assertEqual(retry.save_count, 0)
-                    else:
-                        report = job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop,
-                                                      lambda: (fresh, retry), single_writer=True)
-                        self.assertEqual(retry.save_count, 1)
-                        self.assertEqual(report['output_sha256'], job_workflow.digest(valid))
-                        self.assertEqual(candidate.read_bytes(), invalid)
+                if malformed:
+                    with self.assertRaises(ET.ParseError):
+                        job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop, self.fail,
+                                             single_writer=True)
+                    self.assertFalse(fresh.exists())
+                    self.assertEqual(retry.save_count, 0)
+                else:
+                    report = job_workflow.recover(self.store, identifier, 1, inputs, lambda _: desktop,
+                                                  lambda: (fresh, retry), single_writer=True)
+                    self.assertEqual(retry.save_count, 1)
+                    self.assertEqual(report['output_sha256'], job_workflow.digest(valid))
+                    self.assertEqual(candidate.read_bytes(), invalid)
 
     def test_power_query_plan_blocks_inventory_new_queries_and_two_sided_drift(self):
         self.save_query_fixture(self.book, 1)
