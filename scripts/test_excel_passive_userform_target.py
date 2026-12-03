@@ -247,6 +247,7 @@ class UserFormPlanTest(unittest.TestCase):
         self.plan['base'] = self.pin(self.base)
         code, report = self.run_plan()
         self.assertEqual(code, 0)
+        self.assertEqual(report['preflight'], 'PASS')
         self.assertEqual(report['targetWrite'], 'BLOCKED')
 
     def test_vba_deflate_without_end_marker_is_blocked(self):
