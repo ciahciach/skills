@@ -341,7 +341,7 @@ class IntegrationJobTest(unittest.TestCase):
                 phases = []
                 sha256 = digest(b'saved')
 
-                def command(*args, data=None, r1_diagnostics=False):
+                def command(*args, data=None, r1_diagnostics=False, private_log=None):
                     self.assertTrue(r1_diagnostics)
                     assert data is not None
                     phase = json.loads(data)['phase']
@@ -523,14 +523,27 @@ class IntegrationJobTest(unittest.TestCase):
                       self.assertRaisesRegex(ValueError, 'ACL denied')):
                     workflow.r1_recover_saved(work, copy, phase)
                 pilot.require_private.side_effect = None
-                with self.assertRaisesRegex(ValueError, 'operator'):
+                saved_path = work / 'r1-save.saved'
+                saved_path.unlink()
+                with self.assertRaisesRegex(ValueError, 'save_evidence_missing'):
                     workflow.r1_recover_saved(work, copy, phase)
+                saved_path.write_text(json.dumps(saved), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'normal_exit_evidence_missing'):
+                    workflow.r1_recover_saved(work, copy, phase)
+                with (patch.object(workflow, 'r1_read_receipt', side_effect=PermissionError('private.xlsx')),
+                      self.assertRaisesRegex(ValueError, 'evidence_read_denied') as denied):
+                    workflow.r1_recover_saved(work, copy, phase)
+                self.assertNotIn('private.xlsx', str(denied.exception))
                 (work / 'r1-save.exit').write_text('{"session":"another attempt"}', encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'operator'):
                     workflow.r1_recover_saved(work, copy, phase)
                 (work / 'r1-save.exit').write_text(json.dumps(saved), encoding='utf-8')
                 with self.assertRaisesRegex(ValueError, 'operator'):
                     workflow.r1_recover_saved(work, copy, phase)
+                exited.side_effect = PermissionError('private process data')
+                with self.assertRaisesRegex(ValueError, 'evidence_read_denied'):
+                    workflow.r1_recover_saved(work, copy, phase)
+                exited.side_effect = None
                 phase.assert_not_called()
                 exited.return_value = True
                 (work / 'r1-save.process').write_text(json.dumps({**processes, 'excel': [41, birth]}), encoding='utf-8')
@@ -541,6 +554,23 @@ class IntegrationJobTest(unittest.TestCase):
                 self.assertEqual(workflow.r1_recover_saved(work, copy, phase), report)
                 phase.assert_called_once_with(work, 'recover-reopen', copy, sha256)
             self.assertEqual(copy.read_bytes(), b'saved')
+
+    def test_r1_exit_probe_does_not_treat_access_denial_as_an_absent_process(self):
+        class OpenProcessError(OSError):
+            pass
+
+        error = OpenProcessError('private process data')
+        api = SimpleNamespace(OpenProcess=MagicMock(side_effect=error))
+        modules = {'win32api': api, 'win32event': SimpleNamespace(),
+                   'pywintypes': SimpleNamespace(error=OpenProcessError)}
+        birth = '2026-11-30T18:00:00+00:00'
+        with patch.object(native, 'import_module', side_effect=modules.__getitem__):
+            error.winerror = 5
+            with self.assertRaises(OpenProcessError):
+                native.exited(42, birth, classify_read_error=True)
+            self.assertFalse(native.exited(42, birth))
+            error.winerror = 87
+            self.assertTrue(native.exited(42, birth, classify_read_error=True))
 
     def test_r1_staging_rejects_changed_code_before_creating_private_workspace(self):
         with TemporaryDirectory() as directory:
@@ -1441,7 +1471,7 @@ class IntegrationJobTest(unittest.TestCase):
                                   'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
                                   f'<sheetData><row>{duplicate}<c r="B6"><v>1</v></c>'
                                   f'<c r="E6"><v>{value}</v></c></row></sheetData></worksheet>')
-                result = {} if case == 'malformed-identity' else {'runtime': workflow.RUNTIME}
+                result = {} if case == 'malformed-identity' else {'runtime': workflow.RUNTIME, 'processExit': 'normal'}
                 with (patch.object(workflow, 'require_job_procedure', return_value='portable-fixture'),
                       patch.object(workflow, 'command', return_value=json.dumps(result).encode()) as runner):
                     if error is not None:

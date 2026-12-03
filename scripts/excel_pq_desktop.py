@@ -43,7 +43,9 @@ R1_NOOP_D01 = 'e24-125-a1-r1-noop-d01'
 R1_CODE = ('excel_pq_job.py', 'excel_pq_desktop.py', 'excel-onboarding.py', 'excel_power_query.py')
 R1_RUNTIME = {'excel': '16.0 build 20527.0', 'pywin32': '312'}
 R1_FAILURE_CODES = frozenset({'close_failed', 'restore_events_failed', 'quit_failed', 'exit_wait_failed', 'exit_wait_timeout',
-                              'cleanup_failed', 'final_hash_or_lock_failed', 'exit_receipt_failed', 'unclassified'})
+                              'cleanup_failed', 'final_hash_or_lock_failed', 'exit_receipt_failed', 'unclassified',
+                              'save_evidence_missing', 'normal_exit_evidence_missing', 'process_identity_missing',
+                              'evidence_read_denied', 'evidence_rejected'})
 
 
 class R1Failure(RuntimeError):
@@ -112,6 +114,19 @@ def r1_write_receipt(path: Path, record: dict[str, Any]) -> None:
         os.fsync(stream.fileno())
 
 
+def r1_read_receipt(path: Path, require_private: Any) -> Any:
+    path.stat()
+    try:
+        require_private(path)
+    except Exception:
+        raise PermissionError('Qualification receipt access was denied.') from None
+    with path.open('rb') as stream:
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError('Oversized qualification receipt.')
+    return json.loads(raw)
+
+
 def valid_process_identities(row: dict[str, Any]) -> bool:
     try:
         worker, excel = row['worker'], row['excel']
@@ -130,17 +145,36 @@ def r1_save_evidence(work: Path, manifest_sha: str, read: Any, current_host: Any
                      action: str = 'save') -> tuple[str, str]:
     if action not in ('noop', 'save'):
         raise ValueError('Unsupported qualification write phase.')
-    processes, saved, end = (read(work / f'r1-{action}.{suffix}') for suffix in ('process', 'saved', 'exit'))
+    def receipt(suffix: str, missing: str) -> dict[str, Any]:
+        try:
+            row = read(work / f'r1-{action}.{suffix}')
+        except FileNotFoundError:
+            raise R1Failure(missing) from None
+        except (ValueError, RecursionError):
+            raise R1Failure('evidence_rejected') from None
+        except Exception:
+            raise R1Failure('evidence_read_denied') from None
+        if not isinstance(row, dict):
+            raise R1Failure('evidence_rejected')
+        return row
+
+    processes = receipt('process', 'process_identity_missing')
+    saved = receipt('saved', 'save_evidence_missing')
     phase = {'phase': action, 'manifest_sha256': manifest_sha, 'input_sha256': R1_INPUT_SHA256,
-             'session': processes['session']}
-    sha256 = saved['sha256']
+             'session': processes.get('session')}
+    sha256 = saved.get('sha256')
     if (not isinstance(sha256, str) or not re.fullmatch(r'[0-9a-f]{64}', sha256)
             or any(processes.get(key) != value for key, value in phase.items())
-            or saved != {**phase, 'sha256': sha256} or end != saved or not valid_process_identities(processes)
-            or processes['host'] != current_host()
-            or not all(stopped(*processes[key]) is True for key in ('worker', 'excel'))):
-        raise ValueError('Qualification recovery has no matching save and process exit.')
-    return sha256, phase['session']
+            or saved != {**phase, 'sha256': sha256} or not valid_process_identities(processes)):
+        raise R1Failure('evidence_rejected')
+    end = receipt('exit', 'normal_exit_evidence_missing')
+    if end != saved:
+        raise R1Failure('evidence_rejected')
+    with r1_diagnostic(True, 'evidence_read_denied'):
+        if processes.get('host') != current_host() or not all(
+                stopped(*processes[key]) is True for key in ('worker', 'excel')):
+            raise R1Failure('normal_exit_evidence_missing')
+    return sha256, processes['session']
 
 
 def require_job_procedure() -> str:
@@ -218,7 +252,7 @@ def process_birth(handle: Any) -> str:
     return str(times['CreationTime'].astimezone(timezone.utc).isoformat())
 
 
-def exited(pid: int, birth: str) -> bool:
+def exited(pid: int, birth: str, *, classify_read_error: bool = False) -> bool:
     api = import_module('win32api')
     events = import_module('win32event')
     if type(pid) is not int or not 0 < pid < 2**32 or not isinstance(birth, str):
@@ -233,7 +267,11 @@ def exited(pid: int, birth: str) -> bool:
         handle = api.OpenProcess(QUERY_AND_WAIT, False, pid)
     except import_module('pywintypes').error as error:
         # A recorded PID no longer exists. Access denied does not establish exit.
-        return bool(error.winerror == 87)  # ERROR_INVALID_PARAMETER
+        if error.winerror == 87:  # ERROR_INVALID_PARAMETER
+            return True
+        if classify_read_error:
+            raise
+        return False
     try:
         current = datetime.fromisoformat(process_birth(handle))
         return current > recorded or (current == recorded
@@ -255,8 +293,12 @@ def run(action: str, path: Path, approved_sha: str,
         r1_manifest: str | None = None, r1_contract: dict[str, Any] | None = None,
         allow_forced_cleanup: bool = False) -> dict[str, Any]:
     r1_phase = action
-    if allow_forced_cleanup and (invocation is None or r1_manifest is not None):
+    if allow_forced_cleanup and ((invocation is None and action != 'identity') or r1_manifest is not None):
         raise ValueError('Forced cleanup is limited to a native job invocation.')
+    if action == 'identity' and allow_forced_cleanup:
+        require_job_procedure()
+        if expected_runtime != R1_RUNTIME:
+            raise ValueError('Forced cleanup requires the pinned desktop runtime guard.')
     if r1_manifest is not None:
         if invocation is None:
             raise ValueError('Operation is outside qualification scope.')
@@ -270,13 +312,13 @@ def run(action: str, path: Path, approved_sha: str,
         pilot = require_r1_launcher(r1_contract, action, path, approved_sha, invocation, r1_manifest, trial)
         r1_workspace(work, r1_manifest, trial)
         def read_receipt(p: Path) -> Any:
-            r1_require_private(p)
-            return json.loads(p.read_bytes())
+            return r1_read_receipt(p, r1_require_private)
 
         base = (work / 'fixture' / 'base.xlsx').read_bytes()
         if action == 'reopen':
             saved_sha, _ = r1_save_evidence(work, r1_manifest, read_receipt,
-                                           lambda: import_module('win32api').GetComputerName(), exited, action='noop')
+                                            lambda: import_module('win32api').GetComputerName(),
+                                            lambda pid, birth: exited(pid, birth, classify_read_error=True), action='noop')
             if saved_sha != approved_sha:
                 raise ValueError('Qualification no-op has no matching save and process exit.')
         if action in ('save', 'recover-reopen'):
@@ -301,7 +343,8 @@ def run(action: str, path: Path, approved_sha: str,
             pilot.verify_query_copy(base, snapshot, data, snapshot.queries, noop_copy.parent)
         if action == 'recover-reopen':
             saved_sha, _ = r1_save_evidence(work, r1_manifest, read_receipt,
-                                           lambda: import_module('win32api').GetComputerName(), exited)
+                                            lambda: import_module('win32api').GetComputerName(),
+                                            lambda pid, birth: exited(pid, birth, classify_read_error=True))
             if saved_sha != approved_sha:
                 raise ValueError('Qualification recovery has no matching save and process exit.')
             data = path.read_bytes()
@@ -411,6 +454,8 @@ def run(action: str, path: Path, approved_sha: str,
     process = None
     owned_identity = None
     receipt_phase: dict[str, Any] | None = None
+    quit_returned = False
+    probe_result: dict[str, Any] = {}
     try:
         step('verify dedicated Excel process')
         process = api.OpenProcess(QUERY_AND_WAIT | 0x101, False, pid)
@@ -430,9 +475,16 @@ def run(action: str, path: Path, approved_sha: str,
             step('Excel attached to timeout job')
 
         step('configure Excel opening effects')
+        if probe:
+            step('read start-only runtime state')
         runtime = {'excel': f'{app.Version} build {app.Build}', 'pywin32': backend}
         if probe:
-            return {'runtime': runtime}
+            step('start-only runtime state read')
+            if expected_runtime is not None:
+                step('start-only runtime matched policy' if runtime == expected_runtime else
+                     'start-only runtime rejected by policy')
+            probe_result['runtime'] = runtime
+            return probe_result
         if expected_runtime is not None and runtime != expected_runtime:
             raise RuntimeError('Excel does not match the qualified runtime; no workbook was opened.')
         observed: dict[str, Any] = {'runtime': runtime}
@@ -558,6 +610,7 @@ def run(action: str, path: Path, approved_sha: str,
                 with r1_diagnostic(r1_manifest is not None, 'quit_failed'):
                     step('quit dedicated Excel')
                     app.Quit()
+                    quit_returned = True
                     step('Excel Quit returned')
         finally:
             app = book = sheet = table = neighbor = query_table = oledb = None
@@ -585,12 +638,14 @@ def run(action: str, path: Path, approved_sha: str,
                                 if wait.WaitForSingleObject(process, 2000) != wait.WAIT_OBJECT_0:
                                     raise RuntimeError('The dedicated Excel process did not confirm exit after cleanup.')
                             step('forced cleanup of the verified Excel process')
+                            probe_result['processExit'] = 'forced-cleanup'
                         elif outcome != wait.WAIT_OBJECT_0:
                             raise RuntimeError('The dedicated Excel process did not confirm exit.')
                         elif processes.GetExitCodeProcess(process) != 0:
                             raise RuntimeError('The dedicated Excel process returned a nonzero exit code.')
-                        else:
+                        elif quit_returned:
                             step('verified normal Excel process exit')
+                            probe_result['processExit'] = 'normal'
             finally:
                 with r1_diagnostic(r1_manifest is not None, 'cleanup_failed'):
                     try:
@@ -664,7 +719,8 @@ def main() -> None:
             if phase != 'save':
                 print(json.dumps(result))
             return
-        allow_forced_cleanup = len(guard) == 3 and guard[-1] == '--allow-forced-cleanup'
+        cleanup_guard_size = 2 if action == 'identity' else 3
+        allow_forced_cleanup = len(guard) == cleanup_guard_size and guard[-1] == '--allow-forced-cleanup'
         if allow_forced_cleanup:
             guard.pop()
         if ((guard and (len(guard) > 2 or action not in ('identity', 'save', 'reopen', 'recover-reopen')))
@@ -680,7 +736,8 @@ def main() -> None:
             code = str(error) if isinstance(error, R1Failure) else 'unclassified'
             print(f'R1_FAILURE={code if code in R1_FAILURE_CODES else "unclassified"}', file=sys.stderr)
         else:
-            print(f'{type(error).__name__}: {error}', file=sys.stderr)
+            # Exception text must not inject lines that the supervisor recognizes as stage evidence.
+            print(f'{type(error).__name__}: {str(error)!r}', file=sys.stderr)
         raise SystemExit(1)
 
 
