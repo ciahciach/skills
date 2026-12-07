@@ -1,6 +1,6 @@
 # Existing VBA Module Import: #178 Evidence
 
-**Decision: `NOT_VERIFIED`.** Keep routine desktop import blocked. The controlled no-op save and independent reopen completed, but preservation failed. This record does not qualify another profile, backend, build, or native UserForm import.
+**Decision: full qualification `NOT_VERIFIED`.** No-op, dry-run, copy-only import, independent readback, private re-export and explicit VBE compile passed for one pinned synthetic XLSM. A separate operator trial returned the expected `42` and its file hashes stayed unchanged; its read-only opening control remains unverified. Keep routine desktop import blocked. This record does not qualify another profile, backend, build, or native UserForm import.
 
 ## Historical Scope
 
@@ -35,8 +35,52 @@ An isolated COM writer (`DispatchEx`, pywin32 `312`) created a new unsigned XLSM
 - **Preservation: `FAIL`.** In `xl/workbook.xml`, Excel updated the local path to the exact copy directory and removed an empty `functionGroups` element with `builtInGroupCount="19"`. Accounting for those two changes leaves matching workbook XML. The existing comparator does not permit removal of `functionGroups`; the absence of custom child groups is not approval to ignore the change. The failed copy was not promoted or reused.
 - **`NOT_RUN`:** end-to-end `vba-plan`, import, `vba-verify` re-export, explicit VBE compile, and the separately approved scenario. Compile and scenario approvals applied only after verified import.
 
+## Stabilized Fixture Trial
+
+At revision `8d9cb45`, Excel `16.0.20527.20194` x64 and pywin32 `312` created a new fixture. A separate preparation save removed the empty `functionGroups` before the fixture was pinned. The subsequent no-op on a fresh copy and independent reopen passed the unchanged comparator; only the allowed `absPath.url` change was observed. The original failed no-op copy was not reused.
+
+- Prepared base SHA-256: `2537da0670781c4e412006525518f83954da34a220e33cb0f82634799c3e1b5c`.
+- Successful no-op SHA-256: `f5643d7af8756bd454ffb7d9e3a468a6a3caa27f4891f20cd3d489171c55bdb5`.
+- Preparation/no-op probe SHA-256: `50fbf90434b9363aaf917d61ca98a6d15cdaa54acd653e4ce76a14095574fcd0`.
+- `vba-plan`: `PASS`, no file writes during planning. The approved plan SHA-256 was `8c57a2520d1904b7f70f2f5f7bf0fa60d1da6d9c80cda5483f2279d7cef26e78`. Initial synchronization existed only in the isolated synthetic harness and did not advance.
+- `vba-prepare`, single Excel save and independent read-only reopen completed. Saved SHA-256: `410a11682fc7f7352ce81dab3db610f727143b8856fbd53ae1f16f3c0e3542d6`; reopen snapshot SHA-256: `626d2f7b42c8710cb21c378924fc48e60602901b222feaeb7874ac99fd00a459`; import probe SHA-256: `3a2e5d43133e98730dbf72239f002a64fb32347d469b69a288c2b60145789716`.
+- `vba-verify`: `FAIL`. All four expected code changes, the neighboring module, module metadata, host names, ordered references, project topology, saved `dir` metadata (excluding source offsets) and project name-map matched. The edit save reintroduced `functionGroups` in `xl/workbook.xml` alongside the expected local path update. No other compared non-VBA part differed. Both owned processes exited, the saved hash was accounted for, and the base, retained bytes and sync stayed unchanged. No verified re-export was produced; compile and scenario were `NOT_RUN`. Do not use the failed candidate.
+
+## Custom Category Preparation
+
+A fresh preparation with an explicitly assigned custom UDF category stopped at `Application.MacroOptions` with a COM error, before a file save. The owned Excel process exited. No Office policy change, alternative backend, or no-op on that input followed. Probe SHA-256: `a2505f3731eb6ee300ffc8dd4996df240cc46a103dfef3b7e146b5e015df055f`.
+
+## Verified Copy Import
+
+The successful save path used a fresh fixture with the default `functionGroups` present, not either failed copy. Before its physical no-op save, the owned writer read the VBA project inventory without making any edit. Excel reported `Saved=True` after the read. The independently reopened no-op preserved `functionGroups`; only `absPath.url` changed under the existing comparator. This differs from a save without reading the project first. The import writer performed the same inventory check before making the four approved single-line `CodeModule.ReplaceLine` edits and saving once. No component was removed, added or reimported.
+
+| Artifact or observation | Value |
+| --- | --- |
+| Operation and profile | `existing-vba-module-import`, `restricted-xlsm`, specific synthetic fixture only |
+| Backend and revision | direct `DispatchEx`, pywin32 `312`, Excel `16.0.20527.20194` x64, Git `8d9cb45` |
+| Base SHA-256 | `0ad88bdaa1115635a378695ead756de1d680ec8259d7993dc4affa7dde62d994` |
+| No-op SHA-256 | `9546faac27786d8c054f3a3c1afd7ca2b002f8444e38d5f38f30f7318bcbc260` |
+| `vba-plan` SHA-256 | `c99fee412896cd130146d62ae1ded94861159bf65133cad49c6311a8d3698843` (exact plan separately approved; no writes during dry-run) |
+| Verified saved SHA-256 | `86c9f95a5c92eabc764ab731973bb311b7f8b968b721f38f6e095a456d1d8e28` |
+| Independent reopen snapshot SHA-256 | `a69500a019ba93c3dc8d51a20536ea5215dc9f8fc713f29a425da2b95c544b25` |
+| Private re-export SHA-256 | `01e5e19fabff822ab94f5c6753a583a8ee4cad945d7038e873c1d7cf17cc405d` (matches proposed source) |
+| `vba-verify` manifest SHA-256 | `2a8a1306bef127e6d7c3354db6f5d409f1ab8012a352285eb18dd7bdeb9ac3f7` |
+| No-op and import probe SHA-256 | `25f11570505c3191014d28a7355e27cb72ed55b14e3e9e906ef5de7d60154d18`, `4bd7aeac5d5050ff24f3ec9cab636ac23026bd82fb7c1c1abc59ccd070eec428` |
+
+`vba-export`, no-write `vba-plan`, approved `vba-prepare`, one physical save, independent read-only reopen and `vba-verify` all passed. All four sources matched the reviewed edit and the neighboring driver source was unchanged. Workbook and worksheet hosts, ordered and unbroken references, project topology, hidden attributes (including those serialized in saved module streams), saved `dir` metadata other than source offsets, project name-map and adjacent workbook parts matched under the existing checks. No `ProjectId` comparison was used. Only standard Office/VBA reference libraries were present. The fixture was authored from scratch with no other project, component consumers or external calls; the driver depends internally on the four test modules. This construction plus the reference inspection supports absence of any external type-library dependency in this fixture; it says nothing about consumers of another workbook.
+
+The guarded opens used `UpdateLinks=0`, `ForceDisable` around `Open` (restored after both success and a deliberate open error), disabled events, and verified that the fixture had no XLM, queries, connections or links and that AutoSave was off. The writer and reader were separate owned processes and exited. The pinned source, retained bytes and isolated initial sync stayed unchanged. No existing synchronization point moved.
+
+## Separate Runtime Checks
+
+The two automated tests used separate byte-exact disposable copies of the verified result, in distinct owned Excel processes, without saving. The byte hashes of both copies, the verified result, the source and sync remained unchanged after shutdown. Runtime probe SHA-256: `4d87fd7693afcab369e6a734426c497e80eb1ec68eab3a5308462ab5ddeeb791`.
+
+| Check | Outcome |
+| --- | --- |
+| Explicit VBE compile | **PASS.** The exact workbook project was active in design mode. Explicit command `578` returned without an error, transitioned from enabled to disabled, and left the same project in design mode with no visible owned modal dialog. No macro was run in this phase. Receipt SHA-256: `e543be5a2278aaf2ca7ba69af5bcef76a999f5f4f8b89c0cc3efa4bbc2377dd4`. |
+| Guarded COM scenario | **NOT_VERIFIED.** `Application.Run` for the agreed driver on the separately authorized, guarded-open copy did not return numeric `42`. Excel reported the macro was unavailable or disabled. No policy or setting was weakened and no automatic fallback ran. Receipt SHA-256: `79f015f0bd814c7b337098e6f7466a9a0eb67133a6fa3086d66a6266808ccb81`. |
+| Separately authorized operator scenario | **Expected result observed; read-only opening `NOT_VERIFIED`.** On a third byte-exact copy, the operator reported numeric `42` and closing without saving, but reported no Boolean output from the `ReadOnly` check. Independent post-run checks matched all seven pins: operator copy, verified result, pinned source, live synthetic source, retained version, sync and verification manifest. No Excel lock marker remained for the operator copy. Unchanged bytes do not prove it was opened read-only. Receipt SHA-256: `01bbe48ece1673351d6182590a0642c99a1993987bafb9a330e04dc590a63403`. This is operator evidence, not an automated COM scenario qualification. |
+
 ## Evidence Still Needed
 
-Resolve the observed `functionGroups` removal before another save. A separately authorized, newly prepared synthetic baseline may demonstrate no-op preservation without changing the comparator. Do not adopt the failed copy as the baseline or silently ignore the difference. Then obtain a reviewed no-write plan, an approved copy-only save, independent readback and private re-export. Verify the four edits and all preservation controls, including hidden attributes and actual type-library dependencies where present; document the evidence for absence if the fixture has no such dependencies. Verify that the source and approved sync remain unchanged. Do not substitute another backend automatically.
-
-Bind explicit VBE compilation and a pre-agreed scenario with observable expected results to separate disposable copies of the exact verified result. Obtain separate approval and record separate results for each. Do not use successful compilation as evidence that the scenario ran.
+The remaining acceptance gap is positive evidence of the required read-only opening in the operator scenario. On a fresh exact copy of the verified result, capture `ReadOnly=True` before calling the agreed driver and record numeric `42` and unchanged hashes in the same receipt. Use only a method allowed by the applicable Office policy and opening controls. Do not repeat the guarded COM call unchanged, waive its macro-opening guard, or change Trust Center settings.
