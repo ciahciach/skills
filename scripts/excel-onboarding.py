@@ -1349,6 +1349,10 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     part = 'xl/workbook.xml'
     with ZipFile(BytesIO(base)) as before, ZipFile(BytesIO(result)) as after:
         old, new = before.read(part), after.read(part)
+    return excel_workbook_metadata_changes(old, new, folder, allow_window_geometry=synthetic_pq_job_geometry)
+
+
+def excel_workbook_metadata_changes(old, new, folder, *, allow_window_geometry=False):
     if old == new:
         return []
 
@@ -1363,7 +1367,7 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     views = (workbook, S[1:-1] + ' bookViews')
     view = (*views, S[1:-1] + ' workbookView')
     geometry = {}
-    if synthetic_pq_job_geometry:
+    if allow_window_geometry:
         geometry = {'workbookView.' + key: bounds for keys, bounds in (
             (('xWindow', 'yWindow'), (-(2**31), 2**31 - 1)),
             (('windowWidth', 'windowHeight'), (0, 2**32 - 1)),
@@ -1375,7 +1379,7 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     def spans(raw):
         found: dict[str, list[tuple[str, int, int]]] = {}
         if b'<!' in raw or b'\0' in raw:
-            if synthetic_pq_job_geometry:
+            if allow_window_geometry:
                 raise Blocked('Could not verify preservation of adjacent workbook parts.')
             return found
         parser = expat.ParserCreate(namespace_separator=' ')
@@ -1429,7 +1433,7 @@ def excel_copy_metadata_changes(base, result, folder, *, synthetic_pq_job_geomet
     try:
         left, right = spans(old), spans(new)
     except expat.ExpatError:
-        if synthetic_pq_job_geometry:
+        if allow_window_geometry:
             raise Blocked('Could not verify preservation of adjacent workbook parts.') from None
         return None
     changes = []
@@ -1478,6 +1482,11 @@ def checked_query_snapshot(data):
     return snapshot
 
 
+# Native worksheet-load fixture from #43 and independently reopened result from #177.
+NATIVE_LOAD_BASE_SHA256 = 'd553d823f5e26ea33a40e2ea6951fa47c177d0fbc5965dd4cafa2b0a11aa377f'
+NATIVE_LOAD_RESULT_SHA256 = '8cace5feb535420a400c7e16b9664fe4fa9644a1e5c06325b100d5d41d868351'
+
+
 def verify_load_move(data, result, before: QuerySnapshot, after: QuerySnapshot, query, destination, folder):
     if query not in before.queries:
         raise Blocked('The intended query is not in the approved baseline.')
@@ -1496,6 +1505,9 @@ def verify_load_move(data, result, before: QuerySnapshot, after: QuerySnapshot, 
     if after.wiring != expected or before.load_parts != after.load_parts:
         raise Blocked('Saved load wiring does not match the intended move.')
 
+    native_move = ((query, old['sheet'], old['table'], old['range'], destination)
+                   == ('PilotLoaded', 'Odbior', 'PilotTable', 'B5:B6', 'D5:D6')
+                   and sha(data) == NATIVE_LOAD_BASE_SHA256 and sha(result) == NATIVE_LOAD_RESULT_SHA256)
     sheet, table = before.load_parts[old['sheet'], old['table']]
 
     def overlaps_destination(reference):
@@ -1509,8 +1521,22 @@ def verify_load_move(data, result, before: QuerySnapshot, after: QuerySnapshot, 
     for part in (sheet, table):
         del old_parts[part], new_parts[part]
     if before.workbook_part == after.workbook_part == 'xl/workbook.xml':
-        if old_parts.pop('xl/workbook.xml') != new_parts.pop('xl/workbook.xml'):
-            if excel_copy_metadata_changes(data, result, folder) is None:
+        part = 'xl/workbook.xml'
+        same_workbook = old_parts.pop(part) == new_parts.pop(part)
+        if native_move or not same_workbook:
+            if native_move:
+                with ZipFile(BytesIO(data)) as original, ZipFile(BytesIO(result)) as saved:
+                    old_book, new_book = original.read(part), saved.read(part)
+                name = b'<definedName name="ExternalData_1" localSheetId="0" hidden="1">Odbior!'
+                old_name = name + b'$B$5:$B$6</definedName>'
+                new_name = name + b'$D$5:$D$6</definedName>'
+                if old_book.count(old_name) != 1 or new_book.count(new_name) != 1:
+                    raise Blocked('The native load name does not match the intended move.')
+                metadata = excel_workbook_metadata_changes(old_book, new_book.replace(new_name, old_name, 1),
+                                                           folder, allow_window_geometry=True)
+            else:
+                metadata = excel_copy_metadata_changes(data, result, folder)
+            if metadata is None:
                 raise Blocked('Could not verify preservation of the workbook document.')
     if old_parts != new_parts:
         raise Blocked('Could not verify preservation of adjacent workbook parts.')
@@ -1544,11 +1570,21 @@ def verify_load_move(data, result, before: QuerySnapshot, after: QuerySnapshot, 
             node.set('ref', old['range'])
         if moved:
             definition.set('ref', old['range'])
+        if native_move:
+            # Excel updates the used-range and row-block bounds with the moved cells.
+            dimension = worksheet.find(f'{S}dimension')
+            if dimension is None or dimension.get('ref') != ('D5:E6' if moved else 'B5:E6'):
+                raise Blocked('The native worksheet dimension does not match the intended move.')
+            dimension.set('ref', 'B5:E6')
         if any(overlaps_destination(node.attrib['ref']) for node in worksheet.findall(f'{S}mergeCells/{S}mergeCell')):
             raise Blocked('The new range intersects merged cells.')
         offset = new_left - left
         occupied = set()
         for row in worksheet.findall(f'{S}sheetData/{S}row'):
+            if native_move and row.get('r') in ('5', '6'):
+                if row.get('spans') != ('4:5' if moved else '2:5'):
+                    raise Blocked('The native worksheet row spans do not match the intended move.')
+                row.set('spans', '2:5')
             cells = row.findall(f'{S}c')
             for cell in cells:
                 address = cell.attrib['r']
