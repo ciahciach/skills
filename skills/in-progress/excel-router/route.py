@@ -16,6 +16,47 @@ def method_key(row: dict[str, Any]) -> tuple[str, str, str]:
     return key
 
 
+def personal_deployment(request: dict[str, Any], allowed: list[dict[str, Any]]) -> dict[str, Any]:
+    scope = request["scope"]
+    deployment = request["personal_deployment"]
+    if ("trial" in request or scope["target_kind"] != "target" or scope["profile"] != "application"
+            or scope["class"] != "save" or scope["operation"] != "update-existing-vba-module"
+            or scope["boundary"] != "local-personal-production" or scope["effects"] != ["save-personal"]
+            or deployment["authorization"] != "execute"):
+        raise ValueError("invalid PERSONAL deployment scope")
+    required = {"startup-path-confirmed", "excel-closed-and-target-unlocked", "verified-backup",
+                "module-diff-reviewed", "safe-open-ready", "independent-readback-ready"}
+    preflight = deployment["preflight"]
+    if not isinstance(preflight, list):
+        raise ValueError("invalid PERSONAL preflight")
+    validate_labels(preflight)
+    if set(preflight) - required:
+        raise ValueError("unknown PERSONAL preflight check")
+    missing = required - set(preflight)
+    if missing:
+        return {"decision": "blocked", "reason": "personal-preflight-incomplete", "missing_checks": sorted(missing)}
+    if set(scope["controls"]) != {"independent-readback", "opening-effects", "preserve-vba-project", "verified-backup"}:
+        return {"decision": "blocked", "reason": "personal-controls-incomplete"}
+    reference = deployment["synthetic_reference"]
+    validate_labels((reference,))
+    fixture = {
+        **scope, "target_kind": "synthetic", "boundary": "isolated-xlsb-vba-semantic-form-check",
+        "effects": ["save-separate-copy"],
+        "controls": ["independent-readback", "no-op-preservation", "opening-effects", "preserve-vba-project",
+                     "targeted-module-edit"],
+    }
+    for choice in allowed:
+        if choice["interface"] != "pywin32-com" or choice["method"] != "update-standard-module-in-place":
+            continue
+        matches = {row["outcome"] for row in request["evidence"]
+                   if row["scope"] == fixture and method_key(row) == method_key(choice)
+                   and (row["reference"] == reference or row["outcome"] == "excluded")}
+        if matches == {"verified"}:
+            return {"decision": "selected", **choice, "basis": "guarded-personal-deployment",
+                    "qualification": reference, "target_verification": "PENDING_READBACK"}
+    return {"decision": "blocked", "reason": "personal-method-evidence-missing"}
+
+
 def decide(request: dict[str, Any], exclusions: list[dict[str, str]]) -> dict[str, Any]:
     scope = request["scope"]
     validate_labels(scope[field] for field in ("operation", "environment", "boundary"))
@@ -36,6 +77,8 @@ def decide(request: dict[str, Any], exclusions: list[dict[str, str]]) -> dict[st
 
     authorization, attempts, limit = None, [], None
     if "trial" in request:
+        if "personal_deployment" in request:
+            raise ValueError("deployment cannot be combined with qualification")
         trial = request["trial"]
         authorization, attempts, limit = trial["authorization"], trial["attempts"], trial["limit"]
         if (authorization not in ("decision-only", "execute") or not isinstance(attempts, list)
@@ -55,6 +98,7 @@ def decide(request: dict[str, Any], exclusions: list[dict[str, str]]) -> dict[st
             evidence.setdefault(method_key(row), {})[row["outcome"]] = row["reference"]
 
     trial_methods = []
+    allowed_methods = []
     interfaces = set()
     qualified = None
     for candidate in request["candidates"]:
@@ -74,7 +118,10 @@ def decide(request: dict[str, Any], exclusions: list[dict[str, str]]) -> dict[st
             if qualified is None and "verified" in matching:
                 qualified = {"decision": "selected", **choice, "qualification": matching["verified"]}
         trial_methods.extend(allowed[:5])
+        allowed_methods.extend(allowed)
 
+    if "personal_deployment" in request:
+        return personal_deployment(request, allowed_methods)
     if qualified is not None and not attempts:
         return qualified
     if authorization is not None:
@@ -111,6 +158,17 @@ def decide(request: dict[str, Any], exclusions: list[dict[str, str]]) -> dict[st
                     "qualification": "NOT_VERIFIED"}
         return {"decision": "blocked", "reason": "methods-exhausted",
                 "human_step": human_step}
+    if scope["target_kind"] == "target":
+        available = {method_key(choice) for choice in allowed_methods}
+        for row in request["evidence"]:
+            seen = row["scope"]
+            if (seen["target_kind"] == "synthetic" and row["outcome"] == "verified"
+                    and all(seen[field] == scope[field] for field in ("operation", "environment", "profile", "class"))
+                    and method_key(row) in available):
+                validate_labels((row["reference"],))
+                return {"decision": "blocked", "reason": "synthetic-evidence-only", "synthetic_evidence": row["reference"],
+                        "human_step": "Supply applicable target evidence or use the guarded PERSONAL deployment route "
+                                      "where it applies. Repeating the same isolated qualification will not verify the target."}
     return {"decision": "blocked", "reason": "no-matching-evidence",
             "human_step": "Provide matching evidence or authorize an isolated synthetic qualification."}
 

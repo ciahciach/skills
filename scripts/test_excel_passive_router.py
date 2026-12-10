@@ -42,6 +42,42 @@ class ExcelRouterTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_personal_deployment_requires_matching_fixture_and_preflight(self):
+        self.scope.update(operation="update-existing-vba-module", profile="application", target_kind="target",
+                          boundary="local-personal-production", effects=["save-personal"],
+                          controls=["independent-readback", "opening-effects", "preserve-vba-project", "verified-backup"])
+        choice = {"interface": "pywin32-com", "version": "312", "method": "update-standard-module-in-place"}
+        self.request["candidates"] = [{"interface": choice["interface"], "version": choice["version"],
+                                       "methods": [choice["method"]]}]
+        fixture = {**self.scope, "target_kind": "synthetic", "boundary": "isolated-xlsb-vba-semantic-form-check",
+                   "effects": ["save-separate-copy"], "controls": ["independent-readback", "no-op-preservation",
+                   "opening-effects", "preserve-vba-project", "targeted-module-edit"]}
+        evidence = {**choice, "scope": fixture, "outcome": "verified", "reference": "fixture-verified"}
+        self.request["evidence"] = [evidence]
+        self.assertEqual(self.route()["decision"], "blocked")
+        checks = ["startup-path-confirmed", "excel-closed-and-target-unlocked", "verified-backup",
+                  "module-diff-reviewed", "safe-open-ready", "independent-readback-ready"]
+        self.request["personal_deployment"] = {"authorization": "execute", "preflight": checks[:-1],
+                                               "synthetic_reference": evidence["reference"]}
+        self.assertEqual(self.route()["missing_checks"], ["independent-readback-ready"])
+        self.request["personal_deployment"]["preflight"] = checks
+        result = self.route()
+        self.assertEqual((result["decision"], result["basis"], result["target_verification"]),
+                         ("selected", "guarded-personal-deployment", "PENDING_READBACK"))
+        for mismatch in ({"version": "other"}, {"scope": {**fixture, "environment": "other-host"}},
+                         {"scope": {**fixture, "controls": ["independent-readback"]}}):
+            self.request["evidence"] = [{**evidence, **mismatch}]
+            self.assertEqual(self.route()["reason"], "personal-method-evidence-missing")
+        self.request["evidence"] = [evidence, {**evidence, "scope": self.scope, "outcome": "excluded"}]
+        result = self.route()
+        self.assertEqual(result["decision"], "blocked")
+        self.assertEqual(result["excluded"][0]["method"], choice["method"])
+        self.request["evidence"] = [evidence, {**evidence, "outcome": "excluded", "reference": "fixture-gap"}]
+        self.assertEqual(self.route()["decision"], "blocked")
+        self.request["evidence"] = [evidence]
+        self.scope["controls"] = self.scope["controls"] + ["extra-unverified-control"]
+        self.assertEqual(self.route()["reason"], "personal-controls-incomplete")
+
     def ledger(self, command: str, text: str):
         return self.run_cli(LEDGER, text, command)
 
