@@ -10,6 +10,8 @@ W Kilo VS Code otwórz checkout tego forka i wpisz `/co-dalej #75` lub podaj lin
 
 **Czy zielony PR oznacza, że można ruszyć z zależnym Issue?** Nie. W profilu Kilo liczy się potwierdzony merge wymaganej zmiany do właściwej bazy. Częściowy PR nie potwierdza wykonania całego Issue.
 
+**Kto wykonuje squash?** `co-dalej` tylko wskazuje następny krok. Zależnie od bramek, ryzyka i zlecenia squash wykonuje uprawniony wykonawca albo człowiek.
+
 **Czy merge kodu M kończy pracę nad skoroszytem?** Nie. Autoryzacja integracji, weryfikacja zapisanej kopii i jej jawny odbiór to odrębne warunki. Przy zmianie struktury może być wymagana również wyłączność zapisu.
 
 ## It's working if

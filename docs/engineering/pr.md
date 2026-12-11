@@ -1,6 +1,6 @@
 ## What it does
 
-`pr` defines the shape of a pull request body: a **Summary** that shows the change, **Evidence** that it works, and a **Merge Danger** call on how risky it is to land. It is a format reference, not a workflow. It does not push a branch, open the PR, or decide what goes into it. It tells the [agent](https://www.aihero.dev/ai-coding-dictionary/agent) what the body should look like when it writes one.
+`pr` gives the [agent](https://www.aihero.dev/ai-coding-dictionary/agent) a format for a pull request body: a **Summary** that shows the change, **Evidence** that it works, and a **Merge Danger** decision. For a commissioned Issue it also gives the executor the delivery path, from publishing one PR to deciding who squash merges it. A request for the body alone does not authorize publication.
 
 The summary is a visual, not a paragraph. A default PR body describes the diff in prose. This one picks the **smallest view** that makes the key point clear (pseudocode, a call tree, a component tree, a file tree, a Mermaid diagram, or a shaped diff) and keeps the words around it brief. The reviewer already has the diff open, so the body shows them its shape before they read it.
 
@@ -11,8 +11,9 @@ Type `/pr`, or the agent calls it before drafting or updating any PR body, inclu
 | Your situation | Reach for |
 | --- | --- |
 | A branch is ready and needs a body a reviewer can scan | `pr` |
+| A commissioned Issue needs delivery through a PR | [implement](https://aihero.dev/skills-implement), which uses `pr` for the delivery path |
 | The code is written but nobody has reviewed it yet | [code-review](https://aihero.dev/skills-code-review) first, then `pr` |
-| The PR is open and review comments are coming back | Nothing in this set yet; `pr` only writes the body |
+| The PR is open and review comments are coming back | `pr` can refresh the body but does not triage the comments |
 
 ## The template
 
@@ -20,7 +21,7 @@ Three sections, in this order:
 
 - **Summary**: one or more small visuals, each placed next to the short text it supports. Use one, sometimes several, rarely all of them. Keep only the calls, files, props, and boundaries the reviewer needs.
 - **Evidence**: a before and after. A screenshot is the strongest evidence when the change is visual and the [environment](https://www.aihero.dev/ai-coding-dictionary/environment) can take one. Otherwise, use the exact test that failed and now passes, written as pseudocode, or the console output that changed.
-- **Merge Danger**: whether the change is a **one-way door** or a **two-way door**, and its **blast radius**, even when the body is in another language. A two-way door is cheap to reverse; a one-way door (a destructive migration, a public API removal, a hard-to-reverse decision) is not. Blast radius names what could break if the change is wrong: layout shift, consumers of an API, mobile responsiveness.
+- **Merge Danger**: a **one-way door**, **two-way door**, or **unverified** reversibility, and the **blast radius**. A two-way door is cheap to reverse; a one-way door is not. An unverified decision names the missing evidence and does not qualify for agent squash. Blast radius names what could break, such as consumers of an API or mobile layouts.
 
 The door call is the leading idea. It changes "is this safe to merge?" from a gut feeling into a stated claim the reviewer can disagree with. It also tells them where to spend their [human review](https://www.aihero.dev/ai-coding-dictionary/human-review). Skim a two-way door with a small blast radius, and read a one-way door slowly.
 
@@ -28,11 +29,12 @@ The door call is the leading idea. It changes "is this safe to merge?" from a gu
 
 **Can I trust the agent's own door call?**
 
-Not blindly, and that is the point of stating it. The agent that wrote the change is the one grading it, so be most suspicious when it says "two-way, small blast radius". The diff also often hides whether a change can be reversed. As one user put it, "rolling back a commit won't unsend a batch of emails", and a flagged rollout stays two-way only until the first write lands in the new format. The skill gives the agent a definition (destructive actions and hard-to-reverse decisions are one-way), not a checklist, so check the Merge Danger line most carefully. Two things help: make sure the agent has the [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket) or [spec](https://www.aihero.dev/ai-coding-dictionary/spec) in front of it, not just the diff, and write down the changes your repo always treats as one-way (schema migrations, anything that ships outward or deletes) where the agent will read them before it makes the call.
+Not blindly. The diff can hide effects such as emails already sent or data already written in a new format. For Issue delivery, look for evidence of what must be undone outside Git, who or what can be affected, and why the impact is bounded. A body-only request provides a format, not an authorization to merge. Give the agent the relevant [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket) or [spec](https://www.aihero.dev/ai-coding-dictionary/spec), and record repo-specific risk rules where it can find them.
 
 **Does it open the PR for me?**
 
-No. `pr` covers only the body. [implement](https://aihero.dev/skills-implement) ends by committing to the current branch. [implement-spec](https://aihero.dev/skills-implement-spec) can open an authorized PR per issue in Kilo VS Code, or a draft integration PR on other hosts when the tracker or request calls for one. Because `pr` is model-invoked, the agent uses this shape for the body whenever you ask it to open a PR.
+- **Body only:** It drafts or updates the body within the request; it does not open a PR.
+- **Commissioned Issue:** It provides the shared delivery path: one PR, current review and a risk-based squash decision. [implement](https://aihero.dev/skills-implement) and Kilo workers under [implement-spec](https://aihero.dev/skills-implement-spec) use the same path.
 
 **Won't it just produce another wall of text and diagrams?**
 
@@ -48,11 +50,12 @@ The output is a markdown PR body, not an HTML page. GitHub and GitLab render Mer
 
 **Can it sort through the review comments that come back?**
 
-No. It writes the body and stops. Users have asked more than once for a way to triage comments from other developers or review bots (which are worth acting on, which are non-issues). This skill does not do that.
+No. Even when used for Issue delivery, it distinguishes review and merge gates but does not triage comments from developers or review bots.
 
 **Does it keep the body up to date as the PR changes?**
 
-No. It writes the body at one point in time, and a PR that changes under review leaves that body stale. Ask the agent to rewrite the body after a large change. The agent is writing a PR body again, so it uses the same shape.
+- **Body only:** The result is a snapshot; ask for another edit if the PR changes.
+- **Issue delivery:** If the full diff or a material part of the base changes, the executor refreshes the evidence and risk decision before restoring readiness.
 
 **My change has no UI. What goes in Evidence?**
 
@@ -67,7 +70,7 @@ Not by itself. One user's approach is a standing instruction in the repo's agent
 - You can tell what the PR changes from the Summary visual alone, before opening the diff.
 - The body has no preamble: it starts at the Summary heading.
 - The Evidence section shows a before and an after, not a claim that tests pass.
-- Every PR states a door and a blast radius, and the one-way doors are the ones you slow down on.
+- Every PR states a door classification or identifies reversibility as unverified, and names the blast radius.
 
 ## Where it fits
 

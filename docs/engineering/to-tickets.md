@@ -77,7 +77,13 @@ A very large spec can outgrow what a tracker issue serves back cleanly. There is
 The template asks for criteria and says nothing about whether they can fail, so this happens. Three shapes recur: a criterion already true at the base commit, a criterion that only work in another ticket can satisfy, and one that restates the request rather than deriving from the artifact. Vertical slicing prevents most of it, because a slice that delivers new behaviour fails at the base commit by construction. The check is still worth doing by hand. For each criterion, name the observation that would show it false, and confirm it fails at the commit the implementer starts from.
 
 **The tickets are published. How do I actually run them?**
-The skill stops at the artifact, and there is no auto-dispatch mode. Dispatch is manual: look at the board, count the tickets with no open blockers, and open that many agent sessions. Give each ticket a fresh context, and clear between them. [implement](https://aihero.dev/skills-implement) does not reliably close or check off the ticket when it finishes, on GitHub or in local markdown, so you update the ticket's state yourself.
+`to-tickets` stops at the tracker artifact; it does not dispatch work.
+
+- For a commissioned graph, use [implement-spec](https://aihero.dev/skills-implement-spec).
+- For one Issue at a time, use [implement](https://aihero.dev/skills-implement).
+
+- **GitHub:** The complete closing PR closes the Issue at merge, not at readiness. The executor verifies closure after squash, including on resume after manual merge.
+- **Local Markdown without a PR:** Follow the agreed deliverable and local completion convention.
 
 ## It's working if
 
@@ -96,4 +102,4 @@ The skill stops at the artifact, and there is no auto-dispatch mode. Dispatch is
 grill-with-docs → to-spec → to-tickets → implement → code-review → retro
 ```
 
-Upstream is [to-spec](https://aihero.dev/skills-to-spec), which hands it a settled spec to slice against. Keep both in one context window, with no clear between them. Downstream is [implement](https://aihero.dev/skills-implement), which builds one ticket per fresh session, driving [tdd](https://aihero.dev/skills-tdd) for the tests and closing with [code-review](https://aihero.dev/skills-code-review). [implement-spec](https://aihero.dev/skills-implement-spec) uses those blocking edges to coordinate parallel work, with separate, human-merged PRs in Kilo VS Code or one integration branch on other hosts. When you're unsure which skill or flow fits, [ask-matt](https://aihero.dev/skills-ask-matt) routes you.
+Upstream is [to-spec](https://aihero.dev/skills-to-spec), which hands it a settled spec to slice against. Keep both in one context window, with no clear between them. Downstream is [implement](https://aihero.dev/skills-implement), which builds one ticket per fresh session, driving [tdd](https://aihero.dev/skills-tdd) at public seams and using [code-review](https://aihero.dev/skills-code-review) before delivery. [implement-spec](https://aihero.dev/skills-implement-spec) uses those blocking edges to coordinate parallel work, with one PR per Issue in Kilo VS Code or one integration branch on other hosts. When you're unsure which skill or flow fits, [ask-matt](https://aihero.dev/skills-ask-matt) routes you.

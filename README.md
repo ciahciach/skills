@@ -240,19 +240,26 @@ flowchart TD
     Work --> Review["Independent code-review of the current diff"]
     Review -->|Fixes needed or reviewed scope changes| Work
     Review -->|Review passes| Commit["Commit the reviewed diff"]
-    Commit -->|Publication authorized| PR["Push and open the issue PR"]
-    PR -->|Reviewed scope changes: hold merge| Review
-    PR -->|All required reviews current and passed| Merge["Human merges the PR"]
-    Merge -->|Graph only| Verify["On resume, verify human merge into the required base"]
-    Verify -->|Verified merge unlocks dependents| Frontier
-    Verify -->|All deliveries verified| Done["Report graph complete"]
+    Commit -->|Publication authorized| PR["Push and open or reuse the one Issue PR"]
+    PR -->|Reviewed scope changes| Hold["Hold readiness and merge on the existing PR"]
+    Hold -->|Refresh review, checks and risk| PR
+    PR -->|Readiness gates pass| Ready["Mark PR ready"]
+    Ready --> Risk{"Cheap to reverse, small blast radius and agent merge authorized?"}
+    Ready -->|Reviewed scope becomes stale| Hold
+    Risk -->|Yes; all merge gates pass| AgentMerge["Implementer squash merges"]
+    Risk -->|No or uncertain| HumanMerge["Hand over for human review and manual squash merge"]
+    AgentMerge --> Landing["Verify squash on the target branch and verify Issue state"]
+    Landing -->|Graph only| Verify["Verify the result required by each dependency on its base"]
+    HumanMerge -->|After manual squash| Landing
+    Verify -->|Dependency result verified| Frontier
+    Verify -->|All deliveries and intended closures verified| Done["Report graph complete"]
 ```
 
 - A queued prompt is not a worker start. Retry only if the host confirms rejection before creation and reconciliation rules out a session, worktree or PR from that attempt. An unresolved start stays blocked.
 - `RELEASED`, `CHECKED` and `CLAIMED` share a transfer ID. If the state does not match, the successor does not write. If the successor's start or ownership is uncertain, reconcile the transfer record before starting another session or resuming writes.
 - Native question and permission gates can apply at start, during work or at publication. They pause affected steps, not independent issues. Review must cover the published diff, and a PR cannot be marked ready until any required combined review across PRs passes.
-- `implement` stops at the commit unless publication is separately authorized. In the Kilo `implement-spec` profile, the default is one worktree and one PR per issue. The PR merged into the default branch carries the closing reference.
-- In the planned A/B/C trial, A and B run in parallel. C waits for A's verified human merge, not a ready PR or green CI, and should start while B is still running. The coordinator resumes through a supported notification or scheduled recheck; if neither is available, it reports that manual resume is needed. Merge does not authorize a release or deployment.
+- A commissioned Issue follows the [same PR delivery path](./skills/engineering/pr/ISSUE-DELIVERY.md) solo or in Kilo. The coordinator never merges for the worker. The complete PR merged into the default branch carries the closing reference.
+- In the planned A/B/C acceptance trial, A and B run in parallel. C waits for A's verified human merge, not a ready PR or green CI, and should start while B is still running. That trial's human-merge condition is unchanged. The coordinator resumes through a supported notification or scheduled recheck; if neither is available, it reports that manual resume is needed. Merge does not authorize a release or deployment.
 
 ## Reference
 
@@ -273,8 +280,8 @@ Skills I use daily for code work.
 - **[setup-matt-pocock-skills](./skills/engineering/setup-matt-pocock-skills/SKILL.md)**: Configure this repo for the engineering skills (issue tracker, triage labels, domain doc layout). Run once per repo before using the other engineering skills.
 - **[to-spec](./skills/engineering/to-spec/SKILL.md)**: Turn the current conversation into a spec and publish it to the issue tracker. No interview, just synthesizes what you've already discussed.
 - **[to-tickets](./skills/engineering/to-tickets/SKILL.md)**: Break any plan, spec, or conversation into a set of tracer-bullet tickets, each declaring its blocking edges, written as text in a local file, or as native blocking links on a real tracker.
-- **[implement](./skills/engineering/implement/SKILL.md)**: Build the work described by a spec or set of tickets, driving `/tdd` at pre-agreed seams and closing out with `/code-review` before committing.
-- **[implement-spec](./skills/engineering/implement-spec/SKILL.md)**: Implement an issue graph in parallel. Kilo VS Code coordinates separate, human-merged PRs; other hosts land the whole spec on one integration branch.
+- **[implement](./skills/engineering/implement/SKILL.md)**: Build and independently verify a commissioned change; for an Issue, deliver one PR and use risk to decide who squash merges it.
+- **[implement-spec](./skills/engineering/implement-spec/SKILL.md)**: Implement an issue graph in parallel. Kilo VS Code coordinates one PR per Issue; other hosts use one integration branch.
 - **[wayfinder](./skills/engineering/wayfinder/SKILL.md)**: Plan a huge chunk of work, more than one agent session can hold, as a shared map of decision tickets on the issue tracker, and resolve them one at a time until the way to the destination is clear.
 - **[retro](./skills/engineering/retro/SKILL.md)**: Suggest improvements to the coding agent's environment (navigation, automated checks, coding standards, steering files, tooling) after a session, most severe first.
 
@@ -289,7 +296,7 @@ Skills I use daily for code work.
 - **[domain-modeling](./skills/engineering/domain-modeling/SKILL.md)**: Actively build and sharpen a project's domain model: challenge terms against the glossary, stress-test with edge-case scenarios, and update `GLOSSARY.md` and ADRs inline.
 - **[codebase-design](./skills/engineering/codebase-design/SKILL.md)**: Shared discipline and vocabulary for designing deep modules: a lot of behaviour behind a small interface, placed at a clean seam, testable through that interface.
 - **[code-review](./skills/engineering/code-review/SKILL.md)**: Two-axis review of the diff since a fixed point: **Standards** (does it follow the repo's coding standards, plus a Fowler smell baseline?) and **Spec** (does it faithfully implement the originating issue/spec?), run as parallel sub-agents so neither pollutes the other.
-- **[pr](./skills/engineering/pr/SKILL.md)**: The shape a pull request body should take: a summary as the smallest visual that makes the change clear, before/after evidence that it works, and a merge-danger call (one-way or two-way door, plus blast radius).
+- **[pr](./skills/engineering/pr/SKILL.md)**: Format PR evidence and merge risk; for a commissioned Issue, apply the shared readiness and squash decision.
 - **[wizard](./skills/engineering/wizard/SKILL.md)**: Generate an interactive bash wizard that walks a human through steps only they can perform: provisioning infrastructure, setting up credentials or CI secrets, walking an unfamiliar third-party dashboard, or running a one-off migration or cutover.
 
 ### Productivity

@@ -2,7 +2,7 @@
 
 `tdd` builds a feature or fixes a bug test-first: one failing test, then just enough code to pass it, then the next behaviour. It carries the standards that make that loop produce tests worth keeping: what a good test is, where tests go, what mocks are for, and the three anti-patterns that make a suite worthless.
 
-It writes no test at a seam you have not agreed to first. Before any test exists, it names the public boundaries it intends to test at and stops for your confirmation. Testing effort is finite, and this step spends it on the critical paths instead of on every edge case. `tdd` is also a **reference**, not a driver. It contains the rules of the loop, and something else (you, or [implement](https://aihero.dev/skills-implement)) runs the [session](https://www.aihero.dev/ai-coding-dictionary/session) that applies them.
+It names the public boundaries to test before writing tests. `tdd` is a **reference**, not a driver: you or [implement](https://aihero.dev/skills-implement) run the [session](https://www.aihero.dev/ai-coding-dictionary/session) that applies the loop.
 
 ## When to reach for it
 
@@ -32,7 +32,11 @@ The skill rests on three terms.
 
 **Vertical slice.** Write one test at one seam, then the minimal implementation, then repeat. The first cycle is a **tracer bullet** that proves a single path end to end. The opposite is horizontal slicing: all the tests first, then all the code. Tests written in bulk verify *imagined* behaviour. They check the shape of things rather than what a user does, and they commit you to a test structure before you understand the implementation.
 
-**Pre-agreed seam.** A seam is the public boundary you observe behaviour at without reaching inside. The rule has no exceptions. No test goes at an unconfirmed seam. In the full chain the seams are agreed earlier, during [to-spec](https://aihero.dev/skills-to-spec): "`/tdd` is told to only work at pre-agreed test seams, `/code-review` checks that only agreed-upon test seams were used." Invoked on its own, `tdd` asks you directly.
+**Public seam.** A seam is the boundary where you observe behaviour without reaching inside. Name it and what it proves before writing the test. [to-spec](https://aihero.dev/skills-to-spec) can narrow the seams ahead of implementation; delegated choices do not require another approval round.
+
+- If the commission specifies seams, use them.
+- If it delegates the choice, select in-scope public seams.
+- Otherwise, confirm new seams with the user before testing.
 
 The three anti-patterns it is written to prevent:
 
@@ -52,7 +56,7 @@ Because the refactor step was removed and the description was not. The removal w
 
 **It asked me to choose a test seam and I had no idea which to pick.**
 
-This is the most-reported friction with the skill ([issue #607](https://github.com/mattpocock/skills/issues/607)). The prompt lists candidate seams by name only, with nothing about what each one catches or misses, so you are choosing between labels. There is no fix shipped yet. The practical workaround is to ask the agent for the trade-offs before answering: what does the component-level seam miss that the integration seam catches, and how much slower is it. It is also why the chain agrees seams up front in `to-spec`, where you have the whole feature in view rather than one prompt.
+This was reported in [issue #607](https://github.com/mattpocock/skills/issues/607). When a choice is yours, the agent should say what each public boundary catches and misses. For example, a component seam might isolate one error while an integration seam also catches an incorrect connection. If the choice is delegated, the agent does not pause for it.
 
 **It wrote the implementation before the test, even though the skill says red first.**
 
@@ -64,7 +68,7 @@ Usually not, and the skill will not stop it. A user reported the agent writing a
 
 **Does `/tdd` replace `/implement`, or the course's `/do-work`?**
 
-No. `/tdd` documents the methodology; `/implement` is a simple work→feedback→commit loop and is the direct stand-in for `/do-work`. The course's single `/do-work` step is now split across `/implement`, `/tdd` and `/code-review`. If you are asking which one to run against a ticket, the answer is almost always `/implement`.
+No. `/tdd` documents the methodology. `/implement` drives the work, independent review and delivery, using `/tdd` for public test seams. For a commissioned Issue, pick `/implement` and let it drive the loop.
 
 **Where did the deep-modules and interface-design guidance go?**
 
@@ -76,7 +80,7 @@ No. Run against one ticket, it can propose work that belongs to a sibling ticket
 
 ## It's working if
 
-- It stops and names the seams it intends to test at, and waits, before any test file exists.
+- The trace names the public seams and what they prove before any test file exists.
 - One test appears, goes red, gets just enough code to pass, and only then does the next test appear, not a batch of tests followed by a batch of code.
 - Test names read as capabilities ("user can checkout with valid cart"), not as internals ("checkout calls paymentService.process").
 - Expected values in assertions are literals you can trace to the spec, not values recomputed the way the code computes them.
@@ -91,4 +95,4 @@ No. Run against one ticket, it can propose work that belongs to a sibling ticket
 grill-with-docs → to-spec → to-tickets → implement → code-review → retro
 ```
 
-[to-spec](https://aihero.dev/skills-to-spec) agrees the test seams up front, [implement](https://aihero.dev/skills-implement) drives `tdd` per ticket, and [code-review](https://aihero.dev/skills-code-review) checks afterwards that only the agreed seams were used, and owns the refactoring `tdd` no longer does. Its other neighbour is [codebase-design](https://aihero.dev/skills-codebase-design), the shared source of the seam and deep-module vocabulary that `tdd` uses. You can also reach for it on its own, whenever there is a concrete behaviour to build and no full spec in play. When you are unsure which skill fits your situation, [ask-matt](https://aihero.dev/skills-ask-matt) routes you.
+[to-spec](https://aihero.dev/skills-to-spec) can set test seams up front, [implement](https://aihero.dev/skills-implement) drives `tdd` at public seams, and [code-review](https://aihero.dev/skills-code-review) checks the result against the agreed scope. Its other neighbour is [codebase-design](https://aihero.dev/skills-codebase-design), the shared source of the seam and deep-module vocabulary. Reach for `tdd` on its own when there is concrete behaviour to build and no full spec in play. [ask-matt](https://aihero.dev/skills-ask-matt) routes you between workflows.

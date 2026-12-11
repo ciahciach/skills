@@ -8,13 +8,13 @@ Implement the work described by the user in the spec or tickets.
 
 If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
-Call the Skill tool with "tdd" where possible, at pre-agreed seams.
+Verify the actual repository, branch and base before writing. For PR delivery, use the base set by the commission or repo policy, otherwise verify and use the repository's default branch. Work on an Issue branch distinct from that base. For solo work starting on the base, create that branch from the verified base without discarding existing changes; if a commissioned checkout or branch does not match, report the mismatch and preserve it. Apply the execution mandate in the repo's `AGENTS.md`: select files, methods, public test seams and fixes within scope; report progress without stopping for routine approval. Call the Skill tool with `tdd` where there is a real public seam. Use already specified seams where applicable.
 
-Run typechecking regularly, single test files regularly, and the full test suite once at the end.
+Run the applicable typechecks and focused tests during implementation, and the required repository checks at the end. For work without a PR, retain the end-of-run full test suite when the repository has one. For instructions-only changes, review the affected workflows against the acceptance criteria rather than adding tests that merely repeat the prose.
 
-Once done, call the Skill tool with "code-review" to review the work.
+Before committing a PR candidate, call the Skill tool with `code-review` with the agreed base and originating Issue/spec. When a commissioned protocol supplies a pinned helper, use prospective candidate mode and give both fresh reviewers the same replay. Otherwise supply the exact diff from the agreed base to a pinned candidate Git tree (for example, write the tree from an isolated temporary index). Include every intended path, including new files and deletions. Fix findings within scope, then review the new candidate if a fix changes the full diff. Before committing, and again after publishing, compare complete paths, modes and content against the reviewed diff, accounting for Git line-ending conversion.
 
-Commit your work to the current branch.
+For a commissioned Issue on a PR-based tracker, call the Skill tool with `pr` and follow its Issue delivery path within the commission limits. For work without a PR, call the Skill tool with `code-review` on the exact change and agreed requirements, including a plan agreed in the conversation if applicable. Commit the reviewed change and stop at the agreed deliverable.
 
 ## Wiki mode
 

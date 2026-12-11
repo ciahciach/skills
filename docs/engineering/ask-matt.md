@@ -29,7 +29,10 @@ The tracker-dependent routes (triage, `to-spec`, `to-tickets`, `implement`) assu
 
 The skill's leading word is **flow**, a path *through* the skills rather than a single skill. When you name your situation, the router places you at a step on a flow. That is a different answer from "here is the skill that matches your keywords". There are five kinds of route, and the skill itself describes them in full:
 
-- **The main flow**, idea to ship. Grill, spec, tickets, implement (one issue at a time, or coordinate the graph with [implement-spec](https://aihero.dev/skills-implement-spec)), review, then [retro](https://aihero.dev/skills-retro), which feeds what the build taught back into the agent's environment. For graph execution, Kilo VS Code uses separate, human-merged PRs; other hosts use one integration branch. Prototype first when a question needs runnable code to settle it. The spec-and-tickets split is only worth its cost when the build spans more than one session.
+- **The main flow**, idea to ship: grill, build and review, then [retro](https://aihero.dev/skills-retro) to feed lessons back into the agent's environment. Add a spec and tickets if the work spans multiple sessions. Prototype first when a question needs runnable code to settle it.
+- **One Issue:** [implement](https://aihero.dev/skills-implement) delivers one PR with a risk-based squash decision when the tracker uses PRs.
+- **Issue graph in Kilo VS Code:** [implement-spec](https://aihero.dev/skills-implement-spec) coordinates workers that each follow the same PR delivery path.
+- **Issue graph on other hosts:** `implement-spec` coordinates one integration branch.
 - **On-ramps**, for a situation that generates work and then merges onto the main flow: incoming bug reports, something broken, or an effort too foggy and too large to hold in one session.
 - **Codebase health**, upkeep rather than feature work. [improve-codebase-architecture](https://aihero.dev/skills-improve-codebase-architecture) surveys the code for deepening opportunities, and each one it finds re-enters the main flow as an idea.
 - **Standalones**, which sit off every flow and which you use on their own: the prototype, the questionnaire, the research run.
@@ -73,7 +76,7 @@ No. Three separate proposals have asked for a router that reads your local `skil
 
 **It told me to edit a SKILL.md.**
 
-That advice is often correct, but the edit rarely lasts. Someone asked it how to make [implement](https://aihero.dev/skills-implement) close tickets, was told to add a line to the skill, and saw the problem at once. `npx skills update` overwrites the file, and the plugin install is read-only. Put standing behaviour in your own `CLAUDE.md` or `AGENTS.md`, or say it in the invocation. Changes you make in the prompt survive updates. People point the flow at Linear instead of GitHub this way, or ask it which open tickets could run in parallel.
+An older recommendation was to edit [implement](https://aihero.dev/skills-implement) to close tickets. That is no longer needed for a commissioned Issue on a PR-based tracker: the complete closing PR closes the Issue on merge into the default branch, while a partial PR keeps it open. For other standing preferences use your own `CLAUDE.md` or `AGENTS.md`, or say them in the invocation. Skill updates can overwrite edits to installed skills.
 
 **It named a skill I don't have, or missed one I do.**
 
