@@ -31,7 +31,7 @@ So the spec does not validate or decide anything. It records what you decided, i
 
 Before it writes anything, `to-spec` sketches the **seams** where the feature will be tested, and checks them with you. It prefers existing seams to new ones, and picks the highest seam it can. The ideal number of seams for a change is one.
 
-Other skills use those agreed seams later. [tdd](https://aihero.dev/skills-tdd) works only at seams you agreed in advance. [code-review](https://aihero.dev/skills-code-review) reviews the diff against the spec, so a seam nobody agreed to shows up as a review finding. Both connections go through this document. That is why you should take the seam conversation seriously here, and not leave it for implementation.
+Other skills use those agreed seams later. [tdd](https://aihero.dev/skills-tdd) respects the seams you specify and chooses remaining public boundaries when routine test choices are delegated. [code-review](https://aihero.dev/skills-code-review) compares the result with the spec. Specify a seam here when it is a constraint, rather than requiring another approval for every test boundary during implementation.
 
 ## Common questions
 

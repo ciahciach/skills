@@ -4,7 +4,7 @@
 
 | Host | Landing model |
 | --- | --- |
-| Kilo VS Code | The coordinating [agent](https://www.aihero.dev/ai-coding-dictionary/agent) uses `spawn` for isolated Agent Manager sessions. Each issue gets its own PR; a human merges it. |
+| Kilo VS Code | The coordinating [agent](https://www.aihero.dev/ai-coding-dictionary/agent) uses `spawn` for isolated Agent Manager sessions. Each worker owns one PR and follows the risk-based squash path from [implement](https://aihero.dev/skills-implement). |
 | Other hosts | Implementer [subagents](https://www.aihero.dev/ai-coding-dictionary/subagent) work across the frontier and land on one **integration branch**, with [code-review](https://aihero.dev/skills-code-review) over the result. |
 
 ## When to reach for it
@@ -28,9 +28,9 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 
 ## The Kilo Frontier
 
-See the [Kilo VS Code workflow diagram](https://github.com/ciahciach/skills/blob/main/README.md#kilo-vs-code-workflow) for the full path from planning to human merge and the current runtime acceptance status.
+See the [Kilo VS Code workflow diagram](https://github.com/ciahciach/skills/blob/main/README.md#kilo-vs-code-workflow) for the intended path from planning to verified merge and the current runtime acceptance status.
 
-In Kilo VS Code, invoke `/implement-spec` with the spec, the exact issues to execute, the target base, and any override to the default of three active execution slots. Specify whether workers may commit, push, and open PRs. The coordinator distinguishes a queued prompt from actual work and a finished worker from a merged issue. A ready PR or green CI cannot unlock dependent work. After a verified human merge it refills the frontier without waiting for an entire wave. An integration branch is a separately agreed exception.
+In Kilo VS Code, invoke `/implement-spec` with the spec, the exact Issues to execute, the target base, and any override to the default of three active execution slots. State any narrower publication or merge limits. The coordinator distinguishes a queued prompt from a worker start, PR readiness from verified merge, and merge from Issue closure. It unlocks dependents only after verifying the required landed result on the correct base and refills the frontier without waiting for an entire wave. An integration branch is a separately agreed exception.
 
 ## The Integration Branch on Other Hosts
 
@@ -52,7 +52,10 @@ Yes. Before committing, the worker pins the base and the full changes for the in
 
 **Why is my PR still a draft?**
 
-The worker names the issue criterion, required check or review still missing, and continues on the same PR when it can. Optional regression results and later release acceptance are reported separately; they do not keep an issue's PR in draft. A ready PR still needs a human merge.
+- **Draft:** The worker names the outstanding readiness gate and continues on the same PR when it can. A documented partial-result limitation, merge-only check, or later release acceptance is not itself a readiness gate.
+- **Merge-only gate pending:** The PR can be ready while a check, queue result or required approval is outstanding. Once the gate passes, the worker rechecks the current evidence and continues the authorized route. Waiting alone does not make merge a human task.
+- **Worker squash:** The worker can merge once all merge gates pass, with evidence of cheap reversal and a small blast radius, if authorized.
+- **Manual squash:** A ready PR goes to a human when risk is high or uncertain, or the commission or enforced rules reserve the merge itself for a human. The coordinator never merges on the worker's behalf.
 
 **Where does my manual test result go if the Kilo session disappears?**
 
@@ -60,18 +63,18 @@ Report the result in Kilo. The agreed recorder saves it as a human-reported resu
 
 **What happens while Kilo waits for a human or a merge?**
 
-`HITL wymagany` identifies the native question, permission or merge that needs human action. Independent work can continue. The coordinator returns on a verifiable notification or a scheduled recheck; if neither is available, it reports that automatic continuation is unavailable. Sessions, worktrees and branches stay in place for separate cleanup.
+`HITL wymagany` identifies the native question, permission or manual merge that needs human action. Independent work can continue. The coordinator returns on a verifiable notification or a scheduled recheck; if neither is available, it reports that automatic continuation is unavailable. Sessions, worktrees and branches stay in place for separate cleanup.
 
 The questions below about the integration branch and whole-spec review describe the other-host profile. Kilo reviews each candidate before commit and reviews changes together when they affect a shared contract or accumulate risk. A PR awaiting required combined review stays unpublished or in draft. If review on an open PR becomes stale:
 
-- **Authorized to change PR status:** The coordinator returns the PR to draft.
+- **Authorized and safe to change PR status:** The coordinator checks auto-merge and queue enrollment. If either could land the PR outside the verified path, the coordinator must confirm it is paused before returning the PR to draft. Otherwise the coordinator flags the live state and tells the human not to merge.
 - **Not authorized:** The coordinator asks the human to hold the merge.
 
-The coordinator arranges fresh checks and review of the current changes, even if the worker already finished. It reuses the same assignment and PR, reserving a slot again only if implementation must resume. If a verified handoff changes an active worker session, the coordinator tracks the successor without creating a second worktree or freeing the active slot.
+The coordinator arranges fresh checks and review on the same assignment and PR. Review alone does not consume a worker slot. If the worker must act, even just to restore readiness, the coordinator resumes that assignment rather than starting a second worktree or PR.
 
 **How is this different from running `/implement` on each issue myself?**
 
-With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai-coding-dictionary/session) per issue, clearing in between and keeping track of what is unblocked. `implement-spec` hands dispatch to one coordinator. In Kilo VS Code you explicitly commission the issue list and worktree starts, and still own every merge. On other hosts you start with a spec pointer and review the integration branch at the end. For a small change with no real graph, use `implement` directly.
+With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai-coding-dictionary/session) per Issue, keeping track of what is unblocked. `implement-spec` hands dispatch to a coordinator. In Kilo VS Code you explicitly commission the Issue list and worktree starts, without changing how each PR is delivered. On other hosts you start with a spec pointer and review the integration branch at the end. For a small change with no real graph, use `implement` directly.
 
 **Does it need GitHub? I want it to stop at the branch.**
 
@@ -84,7 +87,7 @@ Both happen when `code-review` runs anywhere other than the one point the skill 
 
 **Does it drive tdd like implement does?**
 
-It does now, though it didn't at first. Users running the in-progress version noticed that "the implementer subagents don't inherit the /tdd directive", so red-green stopped as soon as they scaled up from one ticket to a whole spec. Each implementer now builds its ticket with `tdd`. There is still no step where you agree seams interactively, as there is in an `implement` session, so name the seams in the spec or the tickets if you want them pinned.
+Yes. Earlier implementers did not inherit the `tdd` directive, so the loop stopped when work scaled from one Issue to many. Use the spec or Issue to constrain test seams when it matters. For choices delegated by the commission, the worker chooses public seams and says what they cover instead of waiting for routine approval.
 
 **Two implementers running in parallel collided on the same file, or picked different names for the same thing.**
 
@@ -105,7 +108,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 ## It's working if
 
 - Several implementers are running at once whenever the graph and host allow.
-- In Kilo VS Code, a dependent issue starts only after the last verified human merge. Each PR shows both axes reviewed the same candidate, with evidence that it matches the published diff.
+- In Kilo VS Code, a dependent Issue starts only after the required result is verified on its base. Each PR shows both review axes covered the published diff; a ready PR alone never opens an edge.
 - A successor can find a recorded human acceptance result without the original Kilo session and tell what the human reported apart from what the agent ran.
 
 On other hosts:

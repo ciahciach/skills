@@ -23,14 +23,14 @@ You must supply the fixed point. If you do not, the skill asks for one rather th
 
 The Standards axis needs nothing. It reads the repo's documented rules (`CODING_STANDARDS.md`, `CONTRIBUTING.md`, and the like) and supplements them with a built-in baseline. It takes the root `CODING_STANDARDS.md` from the revision under review, not from local edits or a newer copy elsewhere.
 
-The Spec axis needs a spec to exist and be findable. It looks in this order:
+When the review has a supplied canonical Issue or spec, the Spec axis uses that source. In an ordinary ad hoc review without a supplied source, it looks in this order:
 
 1. Issue references in the commit messages (`#123`, `Closes #45`, a GitLab `!67`), fetched through the tracker doc.
 2. A path you pass in as an argument.
 3. A spec file under `docs/`, `specs/`, or `.scratch/` matching the branch or feature name.
 4. Asking you.
 
-Step 1 depends on the tracker doc, which [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills) writes. Without it the axis still works if you hand it a path. A prospective review requires the canonical issue or spec. For a normal review with no spec, the skill skips the Spec subagent and reports "no spec available" rather than inventing requirements.
+Step 1 depends on the tracker doc, which [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills) writes. Without it the axis still works if you hand it a path. Issue delivery requires the canonical Issue or spec in both exact pinned diff and prospective mode. Only an ordinary ad hoc review without a spec can skip the Spec subagent and report "no spec available".
 
 ## The two axes
 
@@ -62,7 +62,7 @@ This is a known open bug. Several people have reproduced it, in more than one ha
 
 **Should I run it in the same [session](https://www.aihero.dev/ai-coding-dictionary/session) that wrote the code?**
 
-Prefer a fresh one. As one reader put it: "Same context reviewing itself isn't review, it's confirmation bias with a slash command." An agent that reviews in the authoring session has every assumption that shaped the code in its context. An independent reviewer would not have that context. This is also why people ask for [implement](https://aihero.dev/skills-implement) without its built-in review step, because that step runs the review inside the session that just wrote the diff. The independent version is to invoke `/code-review` yourself from a clean session.
+The caller can stay in the authoring session. What must be fresh are the two reviewer contexts: each receives the pinned change and its evidence, not the author's reasoning or the other reviewer's findings. [implement](https://aihero.dev/skills-implement) does that before committing. A separate caller session is optional, not a substitute for fresh reviewers.
 
 **After every ticket, or once at the end?**
 
@@ -78,7 +78,7 @@ Each fix adds new code to review, and the judgement-call half of the Standards a
 
 **Does it review my uncommitted work?**
 
-Not by default. The three-dot diff compares the merge-base to the `HEAD` commit and excludes staged and working-tree changes. The Kilo VS Code `implement-spec` worker instead supplies a prospective candidate to both reviewers. It includes the full changes for the named paths, even files Git does not yet track. If either reviewer cannot reproduce the same candidate ID or cannot read the full changes, the review is blocked rather than reported as a partial pass.
+Not by default. The three-dot diff compares the merge-base to `HEAD` and excludes staged and working-tree changes. For Issue delivery, [implement](https://aihero.dev/skills-implement) supplies an exact pinned diff or a replayable prospective candidate with all intended paths, including files Git does not yet track. Both reviewers must see the full change; for a replayable candidate they must also reproduce its ID.
 
 ## It's working if
 
@@ -87,13 +87,13 @@ Not by default. The three-dot diff compares the merge-base to the `HEAD` commit 
 - For a prospective review, both blocks cite the same verified candidate ID or the review is blocked.
 - Every Standards finding names either a rule in one of your repo's files or one of the twelve smells, with the hunk quoted; every Spec finding quotes a line of the spec.
 - The closing summary gives a worst issue per axis and declines to pick an overall winner.
-- With no spec available, a normal review reports that explicitly; a prospective review is blocked.
+- With no spec available, an ordinary ad hoc review reports that explicitly; Issue delivery review and prospective review are blocked.
 
 ## Where it fits
 
 `code-review` is the review step near the tail of the build chain: `grill-with-docs → to-spec → to-tickets → implement → code-review → retro`. It also stands alone on any branch or PR you point it at.
 
-- [implement](https://aihero.dev/skills-implement) is the closest neighbour. It drives the build and calls this skill as its own closing review before committing. [implement-spec](https://aihero.dev/skills-implement-spec) reviews each candidate PR before commit in Kilo VS Code or the whole integration branch on other hosts.
+- [implement](https://aihero.dev/skills-implement) is the closest neighbour. It drives the build and supplies the pinned change before committing. [implement-spec](https://aihero.dev/skills-implement-spec) uses replayable candidates in Kilo VS Code or reviews the whole integration branch on other hosts.
 - [retro](https://aihero.dev/skills-retro) comes after it and tunes it. When a session shows the review missing a class of mistake, `retro` proposes the check or the `CODING_STANDARDS.md` rule the Standards axis then reads.
 - [pr](https://aihero.dev/skills-pr) writes the pull request body once the reviewed work goes up.
 - [to-spec](https://aihero.dev/skills-to-spec) and [to-tickets](https://aihero.dev/skills-to-tickets) produce the document the Spec axis checks against, so a vague spec makes that axis vague.

@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Always call this skill before drafting or updating a pull request body, including for draft PRs."
+description: "Always call this skill before drafting or updating a pull request body, including for draft PRs. Also use for readiness and squash decisions when delivering a commissioned Issue."
 metadata:
   credits:
     skill: show-me
@@ -8,6 +8,8 @@ metadata:
     organisation: Humanlayer
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
+
+For a commissioned Issue, read [Issue delivery](ISSUE-DELIVERY.md) before publishing. For a request to write or edit only a PR body, use the template without taking delivery actions.
 
 Use this template for writing the PR body:
 
@@ -23,7 +25,7 @@ Use this template for writing the PR body:
 
 ## Merge Danger
 
-**Door:** **<one-way door or two-way door>**
+**Door:** **<one-way door, two-way door, or unverified>**
 
 <optional: description>
 
@@ -166,5 +168,7 @@ Execution-based evidence is A-tier. Test results, console output. Show the exact
 ### Merge Danger
 
 Use exactly `**Door:** **two-way door**` when the effects are cheap to reverse, or `**Door:** **one-way door**` when they are destructive or hard to reverse. Keep the English wording and Markdown bold even if the rest of the body is in another language. Put any explanation on the next line.
+
+When reversibility cannot be established, use `**Door:** **unverified**` and say what is unknown. For Issue delivery, this routes a ready PR to manual review and squash, not agent merge.
 
 Always include a separate `**Blast Radius:**` line with a one-word description of the potential impact or scope. Add a brief explanation below it if needed, such as what could break for consumers or on mobile.

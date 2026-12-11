@@ -32,6 +32,14 @@ Every skill that dispatches a subagent says to start it with a fresh context win
 
 ## Agent skills
 
+### Execution mandate
+
+When the owner commissions implementation, carry it through to a verified, useful result. Within scope, choose the files, methods, tests (including public seams), reviewers and fixes without asking for approval at each step. Use isolation or copies when they reduce risk. Report progress without pausing. Keep explicit acceptance gates, narrower instructions from the owner, and enforced host and GitHub rules in force.
+
+If the original result is not feasible, deliver the closest useful in-scope result without a new approval round. Report the original criterion, what changed, why, the trade-off, what the replacement evidence actually verifies and what it leaves unverified. Reserve `FULL PASS` for the stated, verified scope. Name the unmet criteria, remaining work and any follow-up Issues needed; a partial result does not close the Issue.
+
+A commission to implement an Issue covers commit, push and one PR. Follow [Issue delivery](./skills/engineering/pr/ISSUE-DELIVERY.md) for readiness and the risk-based squash merge decision. A draft is an intermediate state, not delivery. Merge does not authorize release or deployment.
+
 ### Issue tracker
 
 Issues live in `ciahciach/skills`. See [GitHub issue tracker](./skills/engineering/setup-matt-pocock-skills/issue-tracker-github.md) for tracker and Wayfinding operations. Use `--repo ciahciach/skills` to target this fork explicitly.

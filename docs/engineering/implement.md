@@ -1,18 +1,18 @@
 ## What it does
 
-`implement` builds work that has already been decided. You point it at a [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket), a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), or the plan you just agreed in the conversation, and it writes the code, drives [tdd](https://aihero.dev/skills-tdd) at the seams, typechecks as it goes, runs [code-review](https://aihero.dev/skills-code-review) at the end, and commits to the current branch.
+`implement` builds and verifies work you have already decided. Point it at an Issue, a [spec](https://www.aihero.dev/ai-coding-dictionary/spec), or the plan you agreed in the conversation. It chooses the files and verification methods, drives [tdd](https://aihero.dev/skills-tdd) at public seams, and runs independent [code-review](https://aihero.dev/skills-code-review) before committing.
 
-It never reopens the plan. There is no interview, no clarifying round, no proposal of a different approach. Whatever was settled upstream is the input, and the skill's whole job is to turn that into a commit. That is what separates it from typing "build this" at a fresh [agent](https://www.aihero.dev/ai-coding-dictionary/agent), which often redesigns the work while it builds it.
+On a PR-based tracker, one commission carries an Issue through one PR and a risk-based squash decision without routine approval pauses. Explicit acceptance gates and publication limits still apply.
 
 ## When to reach for it
 
-You invoke this by typing `/implement` yourself, and the agent won't reach for it on its own. It ships with `disable-model-invocation: true`, so no other skill can call it either. Wherever [ask-matt](https://aihero.dev/skills-ask-matt) or [to-tickets](https://aihero.dev/skills-to-tickets) says "then `/implement` per ticket", that is an instruction to you, not something the agent will do unprompted.
+You invoke this by typing `/implement` yourself, and the [agent](https://www.aihero.dev/ai-coding-dictionary/agent) won't reach for it on its own. It ships with `disable-model-invocation: true`, so no other skill can call it either. Wherever [ask-matt](https://aihero.dev/skills-ask-matt) or [to-tickets](https://aihero.dev/skills-to-tickets) says "then `/implement` per ticket", that is an instruction to you, not something the agent will do unprompted.
 
 Where the work currently lives decides whether this is the right skill:
 
 | The work is… | Reach for |
 | --- | --- |
-| A ticket on the tracker | `/implement #42`, one ticket per [session](https://www.aihero.dev/ai-coding-dictionary/session), [clearing](https://www.aihero.dev/ai-coding-dictionary/clearing) context between tickets |
+| A [ticket](https://www.aihero.dev/ai-coding-dictionary/ticket) on the tracker | `/implement #42`, one ticket per [session](https://www.aihero.dev/ai-coding-dictionary/session), [clearing](https://www.aihero.dev/ai-coding-dictionary/clearing) context between tickets |
 | A spec, not yet split up, and the build spans sessions | [to-tickets](https://aihero.dev/skills-to-tickets) first, then `/implement` per ticket |
 | A spec, and the build is small | `/implement` directly against the spec |
 | Only in the conversation you just had, and it's still small | `/implement` right there, in the same window |
@@ -20,55 +20,54 @@ Where the work currently lives decides whether this is the right skill:
 | One concrete behaviour you want test-first, with no spec | [tdd](https://aihero.dev/skills-tdd) directly |
 | Already built, and you want it checked | [code-review](https://aihero.dev/skills-code-review) directly |
 
-The same-session case is worth naming because the skill's own first line doesn't cover it. `SKILL.md` says "the spec or tickets", which pushes the [model](https://www.aihero.dev/ai-coding-dictionary/model) to look for a file that doesn't exist. If the plan lives only in the thread, say so when you invoke it.
+If the agreed plan lives in the current conversation, name it as the source for review. No tracker artifact is needed for work without a PR.
 
 ## Prerequisites
 
-`implement` commits to the branch you are on. It does not create one, and it does not ask. Check you are on the branch you want the work on before you start.
+`implement` verifies the repository, branch and base. PR delivery uses an Issue branch, not the target branch.
+
+- **Solo:** The executor can create the Issue branch from the verified base.
+- **Kilo worker:** The executor verifies the assigned checkout instead of silently switching it.
 
 If the tickets came from [to-tickets](https://aihero.dev/skills-to-tickets), [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills) configured the tracker they live on. `code-review` reads the same configuration to find the originating spec at close-out.
 
-## What one run does
+## Who merges
 
-A run has five steps, in order:
+| Current evidence | Outcome |
+| --- | --- |
+| A readiness gate is outstanding | The agent keeps the same PR in draft or unpublished and names the missing evidence. |
+| Readiness passes but a merge-only gate has not passed | The PR can be ready, but it cannot be merged yet. |
+| Required tests, checks and reviews pass, the reviewed scope and base remain valid, risk is low, and agent merge is permitted | The agent squash merges, verifies the commit on the target branch and checks the expected Issue state: closed by this PR, open for a partial result, or open pending a closing PR to the default branch. |
+| Readiness passes, but either risk condition is unproven or merge is reserved for a human | The agent hands over a ready PR and explains why manual squash is required and which merge gates remain. |
 
-1. Read the ticket or spec and work out the seams.
-2. Drive [tdd](https://aihero.dev/skills-tdd) at the pre-agreed seams, one red-green slice at a time.
-3. Typecheck often, run single test files as it goes.
-4. Run the full test suite once, at the end.
-5. Run [code-review](https://aihero.dev/skills-code-review), then commit to the current branch.
-
-One run covers one ticket. The tickets [to-tickets](https://aihero.dev/skills-to-tickets) produces are tracer-bullet vertical slices sized to fit a single fresh [context window](https://www.aihero.dev/ai-coding-dictionary/context-window), so the intended rhythm is: clear context, implement one ticket, commit, clear again. Each ticket is self-contained, so you can discard the previous ticket's context.
-
-## Pre-agreed seams
-
-The skill's central idea is the **seam**, the public boundary you observe behaviour at without reaching inside. Tests live at seams. When the seam is agreed before any code exists, the tests last, and you can rewrite the implementation underneath without changing them.
-
-The "pre-agreed" part matters, and it is also the skill's weakest point. Nothing inside `implement` agrees the seams. `tdd` is the skill that asks, and it refuses to write a test at an unconfirmed seam. So in practice the agreement happens either upstream in the spec, or in the first exchange of the run. If it happens nowhere, the run becomes "just write the code" and nothing warns you. Naming the seams in the spec is what stops that.
+`git revert` can restore the text without undoing downstream effects. A small diff can still have broad impact. The agent uses evidence about both, and reopens the risk decision and review if the full diff or a material part of the base changes.
 
 ## Common questions
 
 **It finished, but my ticket is still open and the acceptance criteria are still unchecked.**
 
-Correct, and expected. `implement` has no completion step. It ends at the commit and never touches the work item. This is the same on GitHub Issues and on the local markdown tracker, so it is not a tracker integration problem. It also does not act on the findings `code-review` produced, and does not tick the `- [ ]` boxes on the originating issue. Close the ticket and reconcile the criteria yourself. This matters most on a dependency chain, because `to-tickets` defines the frontier as tickets whose blockers are all closed. If nothing gets closed, nothing ever becomes visibly unblocked.
+Read the delivery report:
+
+- **Ready, awaiting manual squash:** The Issue has not closed yet.
+- **Partial result:** The PR references the Issue without closing it and reports the original criterion, replacement, trade-off and limits of the evidence.
+- **Closing PR merged without closure:** The executor reports the discrepancy without manually closing the Issue.
 
 **Can I point it at all my tickets at once, or run several in parallel?**
 
-Not with `/implement`: one invocation, one issue. To coordinate the graph, use [implement-spec](https://aihero.dev/skills-implement-spec). It uses separate worktrees and human-merged PRs in Kilo VS Code, or one integration branch on other hosts. Running several `/implement` sessions side by side in one checkout is worse than unsupported. One field report describes a `git commit --amend` in one session landing on another session's commit, a stash vanishing from `refs/stash`, and commits landing on the wrong branch, all in a single afternoon across three issues. The sessions share one working directory, one index, and one HEAD. Users work around this with git worktrees, but `refs/stash` is shared across worktrees too, so worktrees alone do not fix the stash case.
-
-**Can it open a pull request instead of committing?**
-
-Not built in. It commits straight to the current branch. Several people find this too eager, because the code lands before they can verify it works. There is no configuration flag and no PR mode. People override it in the invocation ("commit to a branch and open a PR") or by editing their local copy of the skill. When the agent does write the PR, [pr](https://aihero.dev/skills-pr) shapes its body.
+One invocation covers one Issue. Use [implement-spec](https://aihero.dev/skills-implement-spec) to coordinate the graph. Kilo workers use separate worktrees and the same risk-based PR path; other hosts use one integration branch. Don't run several writers in the same checkout: they share its working directory, index and HEAD.
 
 **`code-review` says it cannot see my changes.**
 
-`code-review` reviews `git diff <fixed-point>...HEAD`, which excludes staged and working-tree changes. `implement` runs it before committing, so unless an interim commit already exists there is nothing in that diff to review. Multiple people have reported this and it is unfixed on both sides. Commit first, then review against the point you branched from.
+The ordinary committed diff excludes staged and untracked changes. For delivery, `implement` supplies both fresh reviewers the same pinned change, including intended new files:
 
-Separately, some people do not want the review inside the run at all, because an agent reviewing the code it just wrote is biased toward its own solution. Running [code-review](https://aihero.dev/skills-code-review) in a fresh session against a fixed point is a valid alternative. The same bias is why that skill runs its two axes in separate sub-agents.
+- **Kilo worker:** A replayable prospective candidate.
+- **Solo run:** An exact diff pinned to a Git tree, or a replayable candidate when supplied by the commission.
+
+If reviewers cannot inspect the same full change, repair the review evidence before committing.
 
 **One ticket burned 150k tokens. Am I using it wrong?**
 
-Probably not. The ticket is more likely too big. A run does codebase exploration, a red-green loop per seam, a full suite, and a review, so a non-trivial ticket exceeding 100k [tokens](https://www.aihero.dev/ai-coding-dictionary/token) is normal rather than a sign something broke. The fix is upstream. Right-size the tickets in [to-tickets](https://aihero.dev/skills-to-tickets) so each fits one fresh window. If a single ticket keeps going over, split it rather than raising the [effort](https://www.aihero.dev/ai-coding-dictionary/effort) level.
+Not necessarily. The agent explores the codebase, exercises applicable public seams, runs the required repository checks and gets independent review. If a ticket repeatedly exceeds one fresh window, split it with [to-tickets](https://aihero.dev/skills-to-tickets) rather than raising the [effort](https://www.aihero.dev/ai-coding-dictionary/effort) level.
 
 **`/implement #2` in a fresh session worked on something completely unrelated.**
 
@@ -77,9 +76,8 @@ The agent resolved `#2` against another numbered list in context, such as a todo
 ## It's working if
 
 - The session opens by reading the ticket or spec and restating what it will build, rather than asking you what to build.
-- You can see an actual `tdd` Skill tool call in the trace, not just tests appearing in the diff.
-- Typechecks and single test files run repeatedly during the run, and the full suite runs once near the end.
-- The run reaches a commit on your current branch without you prompting it to carry on.
+- You can see a `tdd` call where there is a real public seam, and the applicable repository checks are reported separately from review.
+- On a PR-based tracker, one Issue produces one PR without routine approval pauses. Its report distinguishes a verified squash merge and Issue closure from a ready PR handed over for manual squash.
 - The diff is one ticket's worth of change: a vertical slice through every layer, not several tickets swept together.
 
 ## Where it fits
