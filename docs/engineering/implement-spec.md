@@ -40,7 +40,10 @@ Everything lands on one branch. Each implementer:
 2. builds its ticket with [tdd](https://aihero.dev/skills-tdd), red-green one slice at a time,
 3. merges the integration branch tip into its own branch before reporting done, so landing it is a fast-forward.
 
-The tracker decides whether a pull request exists at all. If your tracker closes work through PRs, or you ask for one, the skill opens a draft PR after the first merge and marks it ready at the end. Otherwise the run stops on the integration branch with every ticket resolved the way your tracker closes work, which works fully offline against a local markdown tracker.
+The tracker convention and your commission decide whether a pull request is needed.
+
+- **With a PR:** The skill opens a draft after the first integration merge and marks it ready after integration review and any recovery checks. If publication is interrupted, [pr](https://aihero.dev/skills-pr) supplies recovery for that same integration PR rather than treating the run as complete.
+- **Without a PR:** The run stops on the integration branch with each ticket resolved according to the tracker convention. This can work fully offline with a local Markdown tracker.
 
 Implementers talk to the orchestrator through [context pointers](https://www.aihero.dev/ai-coding-dictionary/context-pointer) (the spec, the ticket, shared exploration notes, earlier commits) rather than pasted summaries. This keeps each subagent's prompt small and leaves room in the orchestrator's window for the graph.
 
@@ -63,7 +66,10 @@ Report the result in Kilo. The agreed recorder saves it as a human-reported resu
 
 **What happens while Kilo waits for a human or a merge?**
 
-`HITL wymagany` identifies the native question, permission or manual merge that needs human action. Independent work can continue. The coordinator returns on a verifiable notification or a scheduled recheck; if neither is available, it reports that automatic continuation is unavailable. Sessions, worktrees and branches stay in place for separate cleanup.
+- **Human gate:** `HITL wymagany` identifies an actual human action, such as a native question, permission or manual merge.
+- **Technical wait:** An API outage or pending CI or queue result holds the affected step, not independent work. If a worker cannot wake itself, the coordinator can resume the same assignment after verifying the signal.
+
+The coordinator returns on a verifiable notification or a scheduled recheck. Without either, it reports that automatic continuation is unavailable. Sessions, worktrees and branches stay in place for separate cleanup.
 
 The questions below about the integration branch and whole-spec review describe the other-host profile. Kilo reviews each candidate before commit and reviews changes together when they affect a shared contract or accumulate risk. A PR awaiting required combined review stays unpublished or in draft. If review on an open PR becomes stale:
 
@@ -83,7 +89,10 @@ With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai
 
 **Its review and fix loop ran for hours, or kept "fixing" tickets that hadn't been built yet.**
 
-Both happen when `code-review` runs anywhere other than the one point the skill gives it. It compares the code against the whole spec, so it only makes sense once every ticket has landed. If it runs mid-run, every unbuilt ticket reads as a failure. The agent then builds that ticket, and that triggers another review. At the end, the skill runs `code-review` once and sends every finding to one fix subagent, but it doesn't yet say when to stop after that fix. One user reported a five-ticket feature where "the review and fix loop took roughly four hours". If you see a second broad review start, tell it to run focused checks for the fixed findings and stop. Expect that first review to find real problems. The run's output is a draft that the review completes, not something to ship on its own.
+For a complete integration result, review against the whole spec after the planned tickets land. For an authorized partial PR, review only the declared partial scope and report what remains.
+
+- **Unchanged full diff and no material base change:** Focused checks cover the affected findings.
+- **Changed full diff or material base:** Review the current integration scope before readiness.
 
 **Does it drive tdd like implement does?**
 
@@ -116,7 +125,7 @@ On other hosts:
 - An issue starts as soon as its last blocker lands on the integration branch, not when the whole run ends.
 - Every issue's trace shows `tdd` running, with a failing test before the code.
 - Merges into the integration branch are fast-forwards, not conflict resolutions.
-- The run ends on one branch with every issue resolved, and a PR only if your tracker wanted one.
+- The run reports the integration branch and distinguishes a complete result, a partial PR with unfinished Issues left open, and a publication that is still blocked.
 
 ## Where it fits
 

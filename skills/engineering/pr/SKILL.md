@@ -1,6 +1,6 @@
 ---
 name: pr
-description: "Always call this skill before drafting or updating a pull request body, including for draft PRs. Also use for readiness and squash decisions when delivering a commissioned Issue."
+description: "Always call this skill before drafting or updating a pull request body, including for draft PRs. Use before potentially hanging delivery attempts or after a blocked step for a commissioned Issue or integration PR. Use for readiness and squash decisions when delivering a commissioned Issue."
 metadata:
   credits:
     skill: show-me
@@ -9,7 +9,9 @@ metadata:
     url: "https://github.com/humanlayer/skills/blob/main/plugins/show-me/skills/show-me/SKILL.md"
 ---
 
-For a commissioned Issue, read [Issue delivery](ISSUE-DELIVERY.md) before publishing. For a request to write or edit only a PR body, use the template without taking delivery actions.
+For a commissioned Issue, read [Issue delivery](ISSUE-DELIVERY.md), including Recovery and resumption before a tracker read, verification or publication attempt that may hang. For a request to write or edit only a PR body, use the template without taking delivery actions.
+
+For a commissioned integration PR, use the Recovery and resumption section of that reference for the affected step. Keep the integration workflow's own review, readiness and merge gates.
 
 Use this template for writing the PR body:
 
