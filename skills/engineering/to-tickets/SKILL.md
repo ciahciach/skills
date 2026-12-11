@@ -1,7 +1,6 @@
 ---
 name: to-tickets
-description: Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published to the configured tracker (edges as text in one file per ticket locally, or native blocking links on a real tracker).
-disable-model-invocation: true
+description: Use when the user requests a plan, spec or conversation split into tracer-bullet tickets, or when commissioned Issue delivery has exhausted recovery and a concrete human-only step remains.
 ---
 
 # To Tickets
@@ -9,6 +8,8 @@ disable-model-invocation: true
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
 
 The issue tracker and triage label vocabulary should have been provided to you. If not, tell the user to run `/setup-matt-pocock-skills`.
+
+Choose the path before drafting. A user request to split work uses the breakdown below and keeps its approval gate. Use [Commissioned human handoff](#commissioned-human-handoff) only when invoked to transfer a confirmed residual human action during commissioned delivery, not as a substitute for an explicitly requested breakdown.
 
 ## Process
 
@@ -65,6 +66,23 @@ Publish the approved tickets. **How** depends on the tracker `/setup-matt-pocock
 Work the **frontier**: any ticket whose blockers are all done. For a purely linear chain that means top to bottom.
 
 Do NOT close or modify any parent issue.
+
+## Commissioned human handoff
+
+Use this path when sensible recovery options for the affected step are exhausted; continue independent work. Prepare one follow-up with the source Issue, attempted remedies and observed result, the specific human action and why it requires a person, how to verify acceptance, and what evidence resumes the original work. Redact local paths, raw transcripts and sensitive details from the tracker evidence. A source link is required; the handoff alone does not authorize a new blocking edge.
+
+In a coordinated run, verify this session is the recorded publisher before any write. Otherwise send the brief and evidence to the recorded publisher; do not publish independently.
+
+Before any creation attempt, recover the human follow-up ID already recorded for the commission, including on solo resume. Before first publication record and read back the ID and source in the run record or, for solo work, the saved execution checkpoint accessible on resume. Retain the ID across attempts and publisher changes. Check the run record and tracker for the source Issue and that ID, including entries missing the expected role or native link. If the record cannot distinguish plausible entries, hold creation until reconciled. Reuse the unambiguous match; reconcile and repair missing metadata on that Issue when authorized. Keep all known pending human actions and acceptance conditions in the same open handoff. Publish the single handoff without the breakdown quiz when covered by the commission or repo mandate, including its ID and source in the body. If write scope is excluded or permission is unavailable, report the prepared brief and exact obstacle to publishing.
+
+A closed matching handoff is evidence of the earlier write, not an open assignment for new work. If the applicable scope and tracker rules allow a lifecycle change or a separate follow-up, reconcile that write under its own authorization. Otherwise retain the brief, report that there is no active tracker handoff, and name the permission or tracker decision needed to resume. The default single-follow-up mandate is not permission to create a duplicate.
+
+- **Local tracker:** Use the local template with `ready-for-human` in `Status` and the source Issue reference in the follow-up. If there is no separate lifecycle field, verify pending work from this status and the outstanding acceptance criteria, not a separate open flag.
+- **Real tracker:** Include the source Issue reference in the body at creation, use the tracker mapping of `ready-for-human` and establish the configured relationship to the source Issue, including a native link if required by that tracker convention and authorized.
+
+Read back the new or reused follow-up to verify its ID, open state for pending work, role, source reference, required tracker relationship, human actions, acceptance conditions and resume evidence. Reconcile an uncertain creation by the source and handoff ID. For any uncertain update, read back the specific field, link or content the update was meant to change; finding the Issue does not prove the update landed. Retry only when the evidence rules out success and any pending attempt for that mutation, and that specific write remains authorized and safe.
+
+If publication is blocked, the existing publisher checkpoints the brief, human follow-up ID, attempted operation, latest evidence and exact resumption signal (for example, tracker access restored). Apply the commissioned Issue's recovery and resumption procedure to this write, including its notification, delayed recheck or manual trigger, and any host gates. If the procedure is not already loaded, call the Skill tool with `pr` and use the run's pinned revision where specified. On resume reconcile the same operation and ID before retrying; the checkpoint does not expand tracker write scope. A technical wait for the follow-up is distinct from the human action it describes. Leave the original Issue state unchanged and report the linked follow-up and unresolved human outcome separately from verified AFK work.
 
 <local-ticket-template>
 

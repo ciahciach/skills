@@ -44,6 +44,13 @@ If the tickets came from [to-tickets](https://aihero.dev/skills-to-tickets), [se
 
 ## Common questions
 
+**Does a failed attempt stop the run?**
+
+The executor diagnoses the affected step and checks what actually happened before retrying a write. Independent work continues.
+
+- **Technical wait:** The executor records a checkpoint and resumption signal, not a request for approval.
+- **Residual human action:** An authorized [to-tickets](https://aihero.dev/skills-to-tickets) handoff carries evidence and acceptance criteria.
+
 **It finished, but my ticket is still open and the acceptance criteria are still unchecked.**
 
 Read the delivery report:
