@@ -78,6 +78,11 @@ The questions below about the integration branch and whole-spec review describe 
 
 The coordinator arranges fresh checks and review on the same assignment and PR. Review alone does not consume a worker slot. If the worker must act, even just to restore readiness, the coordinator resumes that assignment rather than starting a second worktree or PR.
 
+**Who fixes a candidate the coordinator returns for changes?**
+
+- **Returned for changes:** The assigned writer passes the whole correction package to one fresh session in the same worktree with [kilo-handoff](https://aihero.dev/skills-kilo-handoff), even before a first commit. Unless you narrowed the graph commission, it covers that start. Kilo's native permissions still apply.
+- **Evidence only, CI wait or fixes within the same review round:** The current writer keeps the assignment. There is no review-triggered session transfer in solo `/implement` or on other hosts.
+
 **How is this different from running `/implement` on each issue myself?**
 
 With `implement` you are the dispatcher: one [session](https://www.aihero.dev/ai-coding-dictionary/session) per Issue, keeping track of what is unblocked. `implement-spec` hands dispatch to a coordinator. In Kilo VS Code you explicitly commission the Issue list and worktree starts, without changing how each PR is delivered. On other hosts you start with a spec pointer and review the integration branch at the end. For a small change with no real graph, use `implement` directly.
@@ -118,6 +123,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 
 - Several implementers are running at once whenever the graph and host allow.
 - In Kilo VS Code, a dependent Issue starts only after the required result is verified on its base. Each PR shows both review axes covered the published diff; a ready PR alone never opens an edge.
+- For a returned candidate, the coordinator verifies the successor's claim before changing the assigned session. The Issue attempt, branch and any existing PR stay the same, and the successor reports directly to the coordinator.
 - A successor can find a recorded human acceptance result without the original Kilo session and tell what the human reported apart from what the agent ran.
 
 On other hosts:

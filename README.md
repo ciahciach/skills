@@ -235,13 +235,17 @@ flowchart TD
     Successor --> Release["Predecessor: RELEASED write scope"]
     Release --> Check["Successor: CHECKED same checkout and staged, unstaged and untracked work"]
     Check -->|State matches| Claim["Successor: CLAIMED scope before first write"]
-    Claim --> Work
+    Claim -->|Standalone handoff| Work
+    Claim -->|Returned graph candidate| Reassign["Coordinator verifies claim and updates worker assignment"]
+    Reassign --> Work
 
     Work --> Review["Independent code-review of the current diff"]
-    Review -->|Fixes needed or reviewed scope changes| Work
+    Review -->|Coordinator returns submitted graph candidate for changes| Successor
+    Review -->|Fixes within the round or solo implementation| Work
     Review -->|Review passes| Commit["Commit the reviewed diff"]
     Commit -->|Publication authorized| PR["Push and open or reuse the one Issue PR"]
     PR -->|Reviewed scope changes| Hold["Hold readiness and merge on the existing PR"]
+    Hold -->|Coordinator returns candidate for changes| Successor
     Hold -->|Refresh review, checks and risk| PR
     PR -->|Readiness gates pass| Ready["Mark PR ready"]
     Ready --> Risk{"Cheap to reverse, small blast radius and agent merge authorized?"}
