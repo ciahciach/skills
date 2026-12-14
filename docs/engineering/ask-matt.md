@@ -95,6 +95,7 @@ Check the changelog for a rename before assuming it is gone. `writing-great-skil
 ## Where it fits
 
 - To pass the same assignment and its write scope to a fresh Kilo VS Code session in the same checkout, use [kilo-handoff](https://aihero.dev/skills-kilo-handoff). The Kilo [implement-spec](https://aihero.dev/skills-implement-spec) profile uses this route when the coordinator returns a submitted worker candidate for changes.
+- To continue an open Kilo issue graph after verified worker delivery, [implement-spec](https://aihero.dev/skills-implement-spec) transfers graph control to a fresh session in the coordinator's existing checkout. Worker assignments stay in place.
 - To start a Kilo VS Code Agent Manager session without transferring write ownership, use [spawn](https://aihero.dev/skills-spawn). It checks uncertain starts before trying again and can isolate an assignment in its own worktree.
 
 `ask-matt` is a **standalone router** that sits over the whole set. It is never a step in a chain. It points into every chain, and the other docs pages link back to it so none of them has to redraw the graph. From here you most often land on [grill-with-docs](https://aihero.dev/skills-grill-with-docs), the head of the main flow, or [triage](https://aihero.dev/skills-triage), the on-ramp for work that arrived rather than work you started.

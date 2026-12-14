@@ -11,6 +11,7 @@ The new session receives a focused summary in its starting prompt: goal, user-sp
 | Your situation | What to use |
 | --- | --- |
 | Same assignment, same checkout, new writer | `kilo-handoff` |
+| An open graph needs a fresh coordinator after verified worker delivery, without changing worker write ownership | [implement-spec](https://aihero.dev/skills-implement-spec) |
 | A separate assignment that needs its own worktree | [spawn](https://aihero.dev/skills-spawn) |
 | A portable briefing for a colleague, a different checkout or another tool | [`/handoff --portable`](https://aihero.dev/skills-handoff) |
 

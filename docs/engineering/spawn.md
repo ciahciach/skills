@@ -26,9 +26,14 @@ Not necessarily. A receipt can show acceptance or queuing, and a card alone does
 
 Use [worktrees-from-issue](https://aihero.dev/skills-worktrees-from-issue) to choose tickets, prompts and an optional Agent Manager section. It preserves the requested `#<number> <title>` card label and keeps the attempt ID out of the prompt. The start report verifies session creation separately from command execution.
 
-**Do I need to request a new start when a Kilo graph worker's candidate is returned for changes?**
+**Do I need to request a new start when a commissioned Kilo graph passes work to a successor?**
 
-No, unless you narrowed the original [implement-spec](https://aihero.dev/skills-implement-spec) commission. It covers one fresh worker session in the same worktree for that return. Native permissions still apply, and only [kilo-handoff](https://aihero.dev/skills-kilo-handoff) transfers write ownership.
+No, unless you narrowed the original [implement-spec](https://aihero.dev/skills-implement-spec) commission. It covers one fresh session in the respective existing worktree for each eligible transfer:
+
+- A returned worker candidate uses [kilo-handoff](https://aihero.dev/skills-kilo-handoff) to transfer the worker's write scope.
+- Verified worker delivery in an open graph uses `implement-spec` to transfer graph control without changing worker ownership.
+
+Native permissions still apply. A `spawn` start receipt does not transfer either kind of ownership.
 
 **The tool timed out. Can I run `/spawn` again?**
 

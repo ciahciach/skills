@@ -255,14 +255,21 @@ flowchart TD
     AgentMerge --> Landing["Verify squash on the target branch and verify Issue state"]
     Landing -->|Graph only| Verify["Verify the result required by each dependency on its base"]
     HumanMerge -->|After manual squash| Landing
-    Verify -->|Dependency result verified| Frontier
-    Verify -->|All deliveries and intended closures verified| Done["Report graph complete"]
+    HumanMerge -->|Graph only; ready handover verified| Delivery["Worker stage finished; pending merge keeps its edges closed"]
+    Verify -->|First verified delivery for this worker stage| Delivery
+    Verify -->|Already transferred on ready handover| Refill["Current coordinator refills independent work or waits for a verified signal"]
+    Delivery -->|Graph open| Transfer["Fresh coordinator in the same worktree: freeze, release, reconcile, claim"]
+    Transfer --> Refill
+    Refill -->|Work is unblocked| Frontier
+    Delivery -->|All deliveries and intended closures verified| Done["Report graph complete"]
+    Refill -->|All deliveries and intended closures verified| Done
 ```
 
 - A queued prompt is not a worker start. Retry only if the host confirms rejection before creation and reconciliation rules out a session, worktree or PR from that attempt. An unresolved start stays blocked.
-- `RELEASED`, `CHECKED` and `CLAIMED` share a transfer ID. If the state does not match, the successor does not write. If the successor's start or ownership is uncertain, reconcile the transfer record before starting another session or resuming writes.
+- In a `kilo-handoff` write transfer, `RELEASED`, `CHECKED` and `CLAIMED` share a transfer ID. If the state does not match, the successor does not write. If the successor's start or ownership is uncertain, reconcile the transfer record before starting another session or resuming writes.
 - Native question and permission gates can apply at start, during work or at publication. They pause affected steps, not independent issues. Review must cover the published diff, and a PR cannot be marked ready until any required combined review across PRs passes.
 - A commissioned Issue follows the [same PR delivery path](./skills/engineering/pr/ISSUE-DELIVERY.md) solo or in Kilo. The coordinator never merges for the worker. The complete PR merged into the default branch carries the closing reference.
+- After verified worker delivery, an open graph [transfers graph control](./skills/engineering/implement-spec/KILO-VSCODE.md#transfer-graph-control-after-worker-delivery) in the coordinator's existing worktree. A ready PR handed to a human finishes the worker stage but does not unblock a dependency that requires verified merge. Neither delivery path replaces an active worker or starts another coordinator for a finished graph.
 - In the planned A/B/C acceptance trial, A and B run in parallel. C waits for A's verified human merge, not a ready PR or green CI, and should start while B is still running. That trial's human-merge condition is unchanged. The coordinator resumes through a supported notification or scheduled recheck; if neither is available, it reports that manual resume is needed. Merge does not authorize a release or deployment.
 
 ## Reference
