@@ -4,7 +4,7 @@
 
 ## When to reach for it
 
-Type `/handoff` or `/kilo-handoff` in Kilo VS Code, or explicitly ask to continue the same assignment in a fresh session. No custom command in the user's Kilo profile is needed. A summary-only request does not start a session.
+Type `/handoff` or `/kilo-handoff` in Kilo VS Code, or explicitly ask to continue the same assignment in a fresh session. The agent also reaches for `kilo-handoff` when a commissioned [implement-spec](https://aihero.dev/skills-implement-spec) coordinator returns a worker candidate for changes. A summary-only request does not start a session.
 
 The new session receives a focused summary in its starting prompt: goal, user-specified focus, verified state, blockers, next action and suggested skills. Existing artifacts are linked and sensitive data is redacted. The issue or agreed record keeps the write-transfer trace; there is no portable Markdown file to locate or forward.
 
@@ -12,19 +12,24 @@ The new session receives a focused summary in its starting prompt: goal, user-sp
 | --- | --- |
 | Same assignment, same checkout, new writer | `kilo-handoff` |
 | A separate assignment that needs its own worktree | [spawn](https://aihero.dev/skills-spawn) |
-| A portable briefing for a colleague, a different checkout or another tool | [`/handoff --portable`](../productivity/handoff.md) |
+| A portable briefing for a colleague, a different checkout or another tool | [`/handoff --portable`](https://aihero.dev/skills-handoff) |
 
 ## Prerequisites
 
-Use Kilo VS Code with Agent Manager and a Git checkout. For `/handoff`, install `handoff`, `kilo-handoff` and `spawn`; `/kilo-handoff` needs only the latter two. For a selective installation, run `npx skills@latest add ciahciach/skills --agent kilo --skill handoff kilo-handoff spawn` (add `--global` for a user-level install).
+Use Kilo VS Code with Agent Manager, native permission for the operation and a Git checkout. For `/handoff`, you need `handoff`, `kilo-handoff` and `spawn`; `/kilo-handoff` needs only the latter two.
 
-Give the agent explicit permission to continue the assignment in a fresh session. Both sessions need access to the working issue or another agreed place for the transfer record that does not change the files or Git state being handed over. Keep the record limited to the identifiers and evidence needed to reconcile the transfer. No vault is required.
+Both sessions need access to the working issue or another agreed place for the transfer record that does not change the files or Git state being handed over. Keep the record limited to the identifiers and evidence needed to reconcile the transfer. No vault is required.
 
 ## Common questions
 
 **Do I have to commit or stash before handing off?**
 
 No. The successor checks the staged diff, unstaged diff and untracked contents against the predecessor's baseline. The record keeps evidence of the comparison, not copies of the changes.
+
+**Do I have to authorize each worker handoff?**
+
+- **Kilo graph worker returned for changes:** The original commission covers the same-worktree start unless you narrowed it. The coordinator verifies the claim and updates the worker assignment; any native permission still applies.
+- **Standalone continuation:** Explicitly request the fresh session.
 
 **What if the start times out?**
 
