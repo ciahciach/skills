@@ -6,9 +6,11 @@ disable-model-invocation: true
 
 Implement the work described by the user in the spec or tickets.
 
+For commissioned PR delivery, load `pr` with the Skill tool before a potentially hanging first tracker read, verification or publication attempt. Use its recovery procedure on a timeout, refusal, missing evidence or conflict. Continue independent work without routine re-approval.
+
 If the user passes a ticket reference, fetch it from the issue tracker and state its title before starting. If the reference is ambiguous, ask.
 
-Verify the actual repository, branch and base before writing. For PR delivery, use the base set by the commission or repo policy, otherwise verify and use the repository's default branch. Work on an Issue branch distinct from that base. For solo work starting on the base, create that branch from the verified base without discarding existing changes; if a commissioned checkout or branch does not match, report the mismatch and preserve it. Apply the execution mandate in the repo's `AGENTS.md`: select files, methods, public test seams and fixes within scope; report progress without stopping for routine approval. Call the Skill tool with `tdd` where there is a real public seam. Use already specified seams where applicable.
+Verify the actual repository, branch and base before writing. For PR delivery, use the base set by the commission or repo policy, otherwise verify and use the repository's default branch. Work on an Issue branch distinct from that base. For solo work starting on the base, create that branch from the verified base without discarding existing changes. For a mismatch, preserve the checkout and reconcile the target against the commission. Continue in the correct verified checkout only if already authorized and the commission permits switching; otherwise report the mismatch without writing. Apply the execution mandate in the repo's `AGENTS.md`: select files, methods, public test seams and fixes within scope; report progress without stopping for routine approval. Call the Skill tool with `tdd` where there is a real public seam. Use already specified seams where applicable.
 
 Run the applicable typechecks and focused tests during implementation, and the required repository checks at the end. For work without a PR, retain the end-of-run full test suite when the repository has one. For instructions-only changes, review the affected workflows against the acceptance criteria rather than adding tests that merely repeat the prose.
 

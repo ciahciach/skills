@@ -12,7 +12,10 @@ Type `/pr`, or the agent calls it before drafting or updating any PR body, inclu
 | --- | --- |
 | A branch is ready and needs a body a reviewer can scan | `pr` |
 | A commissioned Issue needs delivery through a PR | [implement](https://aihero.dev/skills-implement), which uses `pr` for the delivery path |
-| The code is written but nobody has reviewed it yet | [code-review](https://aihero.dev/skills-code-review) first, then `pr` |
+| The next tracker read, verification or publication attempt for a commissioned Issue may hang | `pr` supplies the recovery contract before the first attempt |
+| A commissioned delivery step is blocked, even before review or PR creation | `pr` supplies the recovery procedure |
+| A commissioned integration PR needs recovery or a potentially hanging attempt | `pr` supplies recovery; the integration workflow still owns readiness and merge |
+| You want to draft the PR body, but the code has not been reviewed | [code-review](https://aihero.dev/skills-code-review) first, then `pr` for the body |
 | The PR is open and review comments are coming back | `pr` can refresh the body but does not triage the comments |
 
 ## The template
@@ -26,6 +29,10 @@ Three sections, in this order:
 The door call is the leading idea. It changes "is this safe to merge?" from a gut feeling into a stated claim the reviewer can disagree with. It also tells them where to spend their [human review](https://www.aihero.dev/ai-coding-dictionary/human-review). Skim a two-way door with a small blast radius, and read a one-way door slowly.
 
 ## Common questions
+
+**Creating the PR timed out. Does the executor open another?**
+
+A timeout says what the client saw, not whether the tracker created a PR. The executor checks the tracker and holds retries while the outcome remains ambiguous, rather than risking a duplicate.
 
 **Can I trust the agent's own door call?**
 
@@ -76,7 +83,9 @@ Not by itself. One user's approach is a standing instruction in the repo's agent
 
 `pr` comes between review and retro when the build ships as a pull request: `to-spec → to-tickets → implement → code-review → pr → retro`. It is model-invoked, so it also fires on its own any time the agent writes a PR body outside that chain.
 
-- [code-review](https://aihero.dev/skills-code-review) runs before it, because a PR body should describe a diff that has already been reviewed.
+During commissioned delivery, `pr` can also run before a verification or publication attempt that may hang, or when a delivery step is blocked.
+
+- [code-review](https://aihero.dev/skills-code-review) runs before drafting the body, because it should describe a diff that has already been reviewed.
 - [implement](https://aihero.dev/skills-implement) produces the commits the body describes.
 
 [ask-matt](https://aihero.dev/skills-ask-matt) routes across the whole set when you are unsure which skill the situation wants.

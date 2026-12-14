@@ -38,7 +38,9 @@ When the owner commissions implementation, carry it through to a verified, usefu
 
 If the original result is not feasible, deliver the closest useful in-scope result without a new approval round. Report the original criterion, what changed, why, the trade-off, what the replacement evidence actually verifies and what it leaves unverified. Reserve `FULL PASS` for the stated, verified scope. Name the unmet criteria, remaining work and any follow-up Issues needed; a partial result does not close the Issue.
 
-A commission to implement an Issue covers commit, push and one PR. Follow [Issue delivery](./skills/engineering/pr/ISSUE-DELIVERY.md) for readiness and the risk-based squash merge decision. A draft is an intermediate state, not delivery. Merge does not authorize release or deployment.
+A commission to implement an Issue covers commit, push and one PR. Follow [Issue delivery](./skills/engineering/pr/ISSUE-DELIVERY.md) for recovery, readiness and the risk-based squash merge decision. A draft is an intermediate state, not delivery. Merge does not authorize release or deployment.
+
+Unless the commission narrows tracker writes, it also covers one linked `ready-for-human` follow-up for a concrete human action left after sensible recovery. Native permissions still apply.
 
 ### Issue tracker
 

@@ -27,10 +27,12 @@ The tracker-dependent routes (triage, `to-spec`, `to-tickets`, `implement`) assu
 
 ## Flows, not skills
 
-The skill's leading word is **flow**, a path *through* the skills rather than a single skill. When you name your situation, the router places you at a step on a flow. That is a different answer from "here is the skill that matches your keywords". There are five kinds of route, and the skill itself describes them in full:
+The skill's leading word is **flow**, a path *through* the skills rather than a single skill. When you name your situation, the router places you at a step on a flow. That is a different answer from "here is the skill that matches your keywords". The skill describes these routes in full:
 
 - **The main flow**, idea to ship: grill, build and review, then [retro](https://aihero.dev/skills-retro) to feed lessons back into the agent's environment. Add a spec and tickets if the work spans multiple sessions. Prototype first when a question needs runnable code to settle it.
 - **One Issue:** [implement](https://aihero.dev/skills-implement) delivers one PR with a risk-based squash decision when the tracker uses PRs.
+- **Blocked delivery:** The executor uses the [PR delivery flow](https://aihero.dev/skills-pr) to recover the affected step.
+- **Human action remains after recovery:** [to-tickets](https://aihero.dev/skills-to-tickets) records the authorized human handoff.
 - **Issue graph in Kilo VS Code:** [implement-spec](https://aihero.dev/skills-implement-spec) coordinates workers that each follow the same PR delivery path.
 - **Issue graph on other hosts:** `implement-spec` coordinates one integration branch.
 - **On-ramps**, for a situation that generates work and then merges onto the main flow: incoming bug reports, something broken, or an effort too foggy and too large to hold in one session.
