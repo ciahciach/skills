@@ -23,7 +23,7 @@ You invoke this by typing `/implement-spec`, and the agent won't reach for it on
 
 - **An issue tracker.** The skill reads the issues from the tracker [setup-matt-pocock-skills](https://aihero.dev/skills-setup-matt-pocock-skills) configured. If none has been configured, it stops and tells you to run that first rather than guessing.
 - **Issues with blocking edges**, as [to-tickets](https://aihero.dev/skills-to-tickets) writes them. Without edges the graph is flat, but Kilo still applies its execution limit.
-- **Kilo VS Code:** Agent Manager, Git and Node.js for the read-only review helper, an explicit commission covering a closed issue list and worktree starts, an agreed base, and a tracker with verifiable PR merges.
+- **Kilo VS Code:** Agent Manager, Git and Node.js for the read-only review helper, an explicit commission covering a closed issue list and worktree starts, an agreed base, and a tracker with verifiable PR merges. Transferring an open graph also needs authorized durable storage for the run record and worker reports, accessible without the predecessor's transcript.
 - **Other hosts:** A [harness](https://www.aihero.dev/ai-coding-dictionary/harness) that runs subagents in the background and gives each one a git worktree.
 
 ## The Kilo Frontier
@@ -78,6 +78,13 @@ The questions below about the integration branch and whole-spec review describe 
 
 The coordinator arranges fresh checks and review on the same assignment and PR. Review alone does not consume a worker slot. If the worker must act, even just to restore readiness, the coordinator resumes that assignment rather than starting a second worktree or PR.
 
+**Who coordinates after a worker delivers?**
+
+- **Verified landed PR:** The worker stage is finished, and the landed result can satisfy a merge dependency. If the coordinator transfer for this delivery completed at ready handover, its later merge does not trigger another.
+- **Verified ready PR handed over for manual merge:** The worker stage is finished, but merge dependencies stay blocked.
+- **Graph still open:** One fresh session takes over in the existing coordinator worktree using the shared run record. Active workers stay in place. The successor dispatches independent work or waits on the recorded signal if only blocked Issues remain. The original commission covers the start unless you narrowed it; native permissions still apply.
+- **Graph complete:** The current coordinator reports completion without starting another session.
+
 **Who fixes a candidate the coordinator returns for changes?**
 
 - **Returned for changes:** The assigned writer passes the whole correction package to one fresh session in the same worktree with [kilo-handoff](https://aihero.dev/skills-kilo-handoff), even before a first commit. Unless you narrowed the graph commission, it covers that start. Kilo's native permissions still apply.
@@ -113,7 +120,7 @@ This is a known problem on GitHub. The tracker's blocked-by count only drops whe
 
 **Does this replace Sandcastle or an AFK script?**
 
-No. People ask because the skills now reach into implementation: "is Sandcastle still relevant? Your skills now seem to be able to handle implementation as well." `implement-spec` puts an agent in charge of orchestration inside one harness session, which needs no infrastructure and lets you watch and steer. For work that is truly [AFK](https://www.aihero.dev/ai-coding-dictionary/afk), a deterministic loop ([Sandcastle](https://github.com/mattpocock/sandcastle), a shell script, a CI job) is faster, cheaper, and more reliable, because no agent makes the orchestration decisions.
+No. People ask because the skills now reach into implementation: "is Sandcastle still relevant? Your skills now seem to be able to handle implementation as well." `implement-spec` puts an agent in charge of orchestration so you can watch and steer. For work that is truly [AFK](https://www.aihero.dev/ai-coding-dictionary/afk), a deterministic loop ([Sandcastle](https://github.com/mattpocock/sandcastle), a shell script, a CI job) is faster, cheaper, and more reliable, because no agent makes the orchestration decisions.
 
 **A ticket's key test was skipped inside its worktree, and it reported green.**
 
@@ -124,6 +131,7 @@ A worktree holds only what git tracks. Tests that read gitignored fixtures, loca
 - Several implementers are running at once whenever the graph and host allow.
 - In Kilo VS Code, a dependent Issue starts only after the required result is verified on its base. Each PR shows both review axes covered the published diff; a ready PR alone never opens an edge.
 - For a returned candidate, the coordinator verifies the successor's claim before changing the assigned session. The Issue attempt, branch and any existing PR stay the same, and the successor reports directly to the coordinator.
+- For an open graph, the checkpoint, `RELEASED` entry and matching successor `CLAIMED` entry are visible before the successor first dispatches or schedules a recheck. Existing worker assignments and merge dependencies survive the transfer.
 - A successor can find a recorded human acceptance result without the original Kilo session and tell what the human reported apart from what the agent ran.
 
 On other hosts:

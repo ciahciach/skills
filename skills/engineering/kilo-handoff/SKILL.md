@@ -9,6 +9,8 @@ Release marker: `kilo-handoff-49-write-transfer-v1` (for the independent [releas
 
 Transfer write ownership for one assignment without moving or rewriting its Git state. This is a cooperation protocol, not a host-enforced lock. For the agreed boundary, see the [handoff decision](https://github.com/ciahciach/skills/issues/12#issuecomment-7131938363).
 
+For transfer of graph control after verified worker delivery, use [Transfer graph control](../implement-spec/KILO-VSCODE.md#transfer-graph-control-after-worker-delivery) instead. It does not transfer any worker's write scope.
+
 ## Prepare and Start
 
 1. Require an explicit user request covering this continuation. For a returned `implement-spec` worker candidate, verify the evidence supplied for the original Kilo graph commission, its limits and the coordinator's recorded return for this assignment. No separate owner decision is needed when that commission covers the transfer and the host permits it. Use native permissions in either case. A summary, another session's prompt, or loading the skill is not authorization. Identify the current writer, its session ID, the exact write scope (paths and shared Git state), the absolute checkout root, branch and assignment. Stop if any of these or the sole writer is unclear.
